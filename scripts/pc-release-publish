@@ -120,7 +120,7 @@ EOF
 if [ -n "$DRIVE" ]; then
 	cat >> "$W/notes.md" <<EOF
 
-**The installer drive**: \`$asset\` is a disk image packed with xz ($isize bytes unpacked, sha256 \`$isha\`) to write to a USB stick as it is: with an image writer that reads \`.xz\` (balenaEtcher, Fedora Media Writer, Raspberry Pi Imager), or \`xz -dc $asset | dd of=/dev/sdX bs=4M conv=fsync\`. Started on a UEFI PC with **Secure Boot off** (with it on, the firmware doesn't start the drive), it runs GlassineOS from memory and installs this release with \`glassine-drive install\` (GlassineOS/installer), without a network. Before it was published, it installed this release on a blank virtual PC (QEMU, OVMF), which then started from that disk alone. \`release.json\` names it under \`installer_drive\`.
+**The installer drive**: \`$asset\` is a disk image packed with xz ($isize bytes unpacked, sha256 \`$isha\`) to write to a USB stick as it is: with an image writer that reads \`.xz\` (balenaEtcher, Fedora Media Writer, Raspberry Pi Imager), or \`xz -dc $asset | dd of=/dev/sdX bs=4M conv=fsync\`. Started on a UEFI PC with **Secure Boot off** (with it on, the firmware doesn't start the drive), it runs GlassineOS from memory, asks for the language and keyboard layout, and installs this release with \`glassine-drive install\` (GlassineOS/installer), without a network. It is a developer preview: the install is untried on real PCs and writes to the disk you choose. Before it was published, it installed this release on a blank virtual PC (QEMU, OVMF), which then started from that disk alone. \`release.json\` names it under \`installer_drive\`.
 EOF
 fi
 if [ -n "$DRY" ]; then

@@ -4,15 +4,21 @@
 # FR-007 to FR-009, FR-012). Put into the session by the drive's start archive.
 #
 #   glassine-drive status              what the drive holds
+#   glassine-drive settings [LANG KBD] the language and keyboard layout: this session's
+#                                      and the installed system's (asks without both)
 #   glassine-drive inspect [OPTION...] this PC as the installer sees it (read only)
 #   glassine-drive plan [OPTION...]    the installer's plan for this PC (read only)
 #   glassine-drive install [OPTION...] install the drive's release on this PC
 #
-# OPTIONs go to glassine-install unchanged (--choice K=V, --developer, ...); what to
-# install on, what to keep and how is the installer's to ask and to refuse. install mounts
-# the data partition read-write for the command only, for the installer's record and
-# backup (records/<time>/), and asks for the installer's confirmation.
-# Internal: start (the OpenRC service: the test hook), welcome (the first console).
+# OPTIONs go to glassine-install (--choice K=V, ...); what to install on, what to keep and
+# how is the installer's to ask and to refuse. plan and install add --developer (the drive
+# is a developer preview: the installer's PC steps are untried on real PCs, FR-008) and
+# the session's language and keyboard as --choice language=, --choice keyboard=, unless
+# the OPTIONs give them. install mounts the data partition read-write for the command
+# only, for the installer's record and backup (records/<time>/), and asks for the
+# installer's confirmation.
+# Internal: start (the OpenRC service: the test hook), welcome (the first console), ask
+# (the first console's questions, before the greeting).
 set -u
 R=/run/glassine-drive
 D=$R/data
@@ -23,6 +29,75 @@ die() { echo "glassine-drive: $*" >&2; exit 1; }
 
 sess() { sed -n "s/^$1=//p" "$R/session" 2>/dev/null; }
 REL=$D/release/$(sess release)
+# the ids and what they set: the base's list (stages/device-uefi-pc), the one the
+# installed system reads
+LIB=${GLASSINE_SETTINGS_LIB:-/usr/lib/glassine-settings.sh}
+# shellcheck source=/dev/null
+. "$LIB" 2>/dev/null || { gs_languages() { echo "en-us English (US)"; }; gs_keyboards() { echo "en-us English (US)"; }; gs_lang() { return 1; }; gs_load_keymap() { return 1; }; }
+
+# ---- the language and the keyboard --------------------------------------------------
+# $R/settings: language=ID, keyboard=ID, the session's choice; $R/locale: LANG for the
+# first console's shell
+setting() { sed -n "s/^$1=//p" "$R/settings" 2>/dev/null; }
+known() { "gs_${1}s" | awk -v id="$2" '$1 == id { f = 1 } END { exit !f }'; }
+
+set_settings() {
+	known language "$1" || die "no language $1 (one of: $(gs_languages | awk '{ printf "%s ", $1 }'))"
+	known keyboard "$2" || die "no keyboard layout $2 (one of: $(gs_keyboards | awk '{ printf "%s ", $1 }'))"
+	printf 'language=%s\nkeyboard=%s\n' "$1" "$2" > "$R/settings"
+	lv=$(gs_lang "$1") && echo "export LANG=$lv" > "$R/locale"
+	if gs_load_keymap "$2" 2>/dev/null; then
+		say "keyboard $2 on this console; language $1 for the installed system"
+	else
+		say "keyboard $2 (the console keeps its layout: not a console here); language $1"
+	fi
+}
+
+# pick KIND DEFAULT: a numbered list on the console, the number read; empty = DEFAULT
+pick() {
+	"gs_${1}s" | awk -v d="$2" '{ id = $1; $1 = ""; printf "  %d  %s%s\n", NR, substr($0, 2), (id == d ? "  (default)" : "") }' >&2
+	while :; do
+		printf '%s [default %s]: ' "$3" "$2" >&2
+		read -r a || { echo "$2"; return; }
+		[ -z "$a" ] && { echo "$2"; return; }
+		id=$("gs_${1}s" | awk -v n="$a" 'NR == n || $1 == n { print $1; exit }')
+		[ -n "$id" ] && { echo "$id"; return; }
+		echo "  not one of the list: a number, or Enter for the default" >&2
+	done
+}
+
+cmd_settings() {
+	if [ $# = 2 ]; then
+		set_settings "$1" "$2"
+		return
+	fi
+	[ $# = 0 ] || die "settings: give both a language and a keyboard layout, or neither"
+	echo >&2
+	echo "Language of the installed GlassineOS:" >&2
+	l0=$(setting language) k0=$(setting keyboard)
+	l=$(pick language "${l0:-en-us}" Language)
+	echo >&2
+	echo "Keyboard layout (this console, and the installed GlassineOS):" >&2
+	k=$(pick keyboard "${k0:-en-us}" Keyboard)
+	set_settings "${l:-en-us}" "${k:-en-us}"
+}
+
+# installer_args OPTION...: the OPTIONs with --developer and the session's settings
+# added where they don't give them; one per line (the options have no newlines)
+installer_args() {
+	dev=--developer
+	l=language k=keyboard
+	for a in "$@"; do
+		case $a in --developer) dev='' ;; language=*) l='' ;; keyboard=*) k='' ;; esac
+	done
+	for a in "$@"; do printf '%s\n' "$a"; done
+	[ -n "$dev" ] && echo --developer
+	for c in $l $k; do
+		v=$(setting "$c")
+		[ -n "$v" ] && echo --choice && echo "$c=$v"
+	done
+	return 0
+}
 
 # ---- the disks ------------------------------------------------------------------
 # The installer never reads serial numbers; the session does, from sysfs and udev, and
@@ -80,6 +155,11 @@ cmd_install() {
 	mkdir -p "$rec"
 	say "the record and the backup go to records/${rec##*/}/ on the drive"
 	rc=0
+	IFS='
+'
+	# shellcheck disable=SC2046  # one argument per line
+	set -- $(installer_args "$@")
+	unset IFS
 	"$B" install --pc --description "$DESC" --release-dir "$REL" --record "$rec/record.json" --backup "$rec/backup" "$@" || rc=$?
 	sync
 	mount -o remount,ro "$D" || say "the data partition stays read-write"
@@ -88,15 +168,17 @@ cmd_install() {
 
 cmd_status() {
 	say "release $(sess release) (base $(sess base)), from $(sess data); the root is in memory"
+	[ -f "$R/settings" ] && say "language $(setting language), keyboard $(setting keyboard) (glassine-drive settings changes them)"
 	say "installer: GlassineOS/installer $(cat "$D/installer/COMMIT" 2>/dev/null)"
 	return 0
 }
 
 # The test hook (FR-012, the checks of FR-011): glassine.drive.test=install:<serial> on the command line, which
-# only the test writes. It acts only on a disk whose serial number begins with
+# only the test writes, with glassine.drive.test.settings=LANG,KBD the session's settings. It acts only on a disk whose serial number begins with
 # glassine-ci- (QEMU's in the test): it checks that the installer names the drive as the
-# disk it runs from and refuses a plan onto it, installs on the disk with --developer,
-# answering the confirmation itself, and powers the machine off.
+# disk it runs from and refuses a plan onto it, sets the language and keyboard without
+# asking, installs on the disk (the session adding --developer), answering the
+# confirmation itself, and powers the machine off.
 test_hook() {
 	exec > /dev/console 2>&1
 	s=$1
@@ -112,6 +194,12 @@ test_hook() {
 		[ -n "$sh1" ] || { sleep 1; i=$((i + 1)); }
 	done
 	say "test hook: a shell on the first console: ${sh1:-none} (cursor $(cat /sys/module/vt/parameters/global_cursor_default 2>/dev/null))"
+	# the language and keyboard without the questions (glassine.drive.test.settings=LANG,KBD;
+	# none: the defaults), the keymap loaded on this console
+	tl=${2%%,*} tk=${2#*,}
+	rc=0; "$0" settings "${tl:-en-us}" "${tk:-en-us}" > "$R/settings.txt" 2>&1 || rc=$?
+	say "test hook: settings ${tl:-en-us} ${tk:-en-us}: exit $rc: $(cat "$R/settings.txt")"
+	say "test hook: the session's keymap: $(gs_keymap "${tk:-en-us}" 2>/dev/null) $([ -r "$(gs_keymap "${tk:-en-us}" 2>/dev/null)" ] && echo present || echo missing)"
 	rc=0; "$0" welcome > "$R/welcome.txt" 2>&1 || rc=$?
 	say "test hook: welcome: exit $rc: $(grep -c "$(sess release)" "$R/welcome.txt") line(s) name the release"
 	efivars
@@ -124,10 +212,13 @@ test_hook() {
 	fi
 	rc=0; n=$(disk_of_serial "$s") || rc=$?
 	if [ $rc != 0 ]; then say "test hook: no single disk $s (exit $rc)"; else
-		prc=0; "$0" plan --developer --choice "target-disk=disk$n" > "$R/plan.txt" 2>&1 || prc=$?
+		# the plan with what the session adds (--developer, the settings), the install
+		# with the settings given as choices
+		prc=0; "$0" plan --choice "target-disk=disk$n" > "$R/plan.txt" 2>&1 || prc=$?
 		say "test hook: glassine-drive plan onto disk $n: exit $prc"
+		say "test hook: the plan's settings: $(grep -E '^  (language|keyboard) = ' "$R/plan.txt" | tr -s ' ' | tr '\n' ';')"
 		rc=0
-		echo install | cmd_install --developer --choice "target-disk=disk$n" > "$R/install.log" 2>&1 || rc=$?
+		echo install | cmd_install --choice "target-disk=disk$n" --choice "language=${tl:-en-us}" --choice "keyboard=${tk:-en-us}" > "$R/install.log" 2>&1 || rc=$?
 		tail -n 20 "$R/install.log"
 		say "test hook: install on disk $n: exit $rc"
 	fi
@@ -136,8 +227,12 @@ test_hook() {
 }
 
 cmd_start() {
+	ts=''
 	for w in $(cat /proc/cmdline); do
-		case $w in glassine.drive.test=install:*) test_hook "${w#glassine.drive.test=install:}" < /dev/null & ;; esac
+		case $w in glassine.drive.test.settings=*) ts=${w#glassine.drive.test.settings=} ;; esac
+	done
+	for w in $(cat /proc/cmdline); do
+		case $w in glassine.drive.test=install:*) test_hook "${w#glassine.drive.test=install:}" "$ts" < /dev/null & ;; esac
 	done
 	return 0
 }
@@ -145,14 +240,16 @@ cmd_start() {
 cmd_welcome() {
 	echo
 	echo "GlassineOS installer drive. The root is in memory: nothing here is kept."
+	echo "DEVELOPER PREVIEW: untried on real PCs. An install writes to the disk you choose; back it up first."
 	cmd_status
 	echo
 	echo "  glassine-drive inspect   the disks and systems of this PC (reads only)"
 	echo "  glassine-drive plan      what an install would do (reads only)"
 	echo "  glassine-drive install   install GlassineOS (shows the plan, asks for the confirmation)"
+	echo "  glassine-drive settings  choose the language and keyboard layout again"
 	echo
-	echo "  inspect numbers the disks; choose one with --choice target-disk=diskN. The installer"
-	echo "  still asks for --developer before it installs on a PC (its steps are untried)."
+	echo "  inspect numbers the disks; choose one with --choice target-disk=diskN, for example:"
+	echo "    glassine-drive install --choice target-disk=disk1"
 	echo
 	return 0
 }
@@ -162,7 +259,16 @@ c=${1:-}
 case $c in
 status) cmd_status ;;
 inspect) "$B" inspect --pc "$@" ;;
-plan) "$B" plan --dry-run --pc --release "$REL/release.json" "$@" ;;
+plan)
+	IFS='
+'
+	# shellcheck disable=SC2046  # one argument per line
+	set -- $(installer_args "$@")
+	unset IFS
+	"$B" plan --dry-run --pc --release "$REL/release.json" "$@"
+	;;
+settings) cmd_settings "$@" ;;
+ask) [ -f "$R/settings" ] || cmd_settings ;;
 install) cmd_install "$@" ;;
 start) cmd_start ;;
 welcome) cmd_welcome ;;

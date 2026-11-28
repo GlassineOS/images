@@ -1,0 +1,125 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The language and keyboard layout the person chose in the installer (installer 001
+# FR-012d): the installer leaves them in the boot partition's settings record
+# (GlassineOS/boot docs/boot-partition.md, "The settings record"). Once per system,
+# before the console keymap is loaded, this writes them where the system reads them:
+#
+#   /etc/conf.d/loadkmap               KEYMAP= the layout's console keymap (loadkmap,
+#                                      in the boot runlevel, loads it at every start)
+#   /etc/profile.d/glassine-locale.sh  LANG= the language (as GlassineOS/shell's
+#                                      first-run setup writes it)
+#   /etc/glassine/settings-applied     the record's values: done; the person's own
+#                                      changes afterwards are never overwritten
+#
+# The boot partition is the one named glassine-boot on the disk of the system
+# partition this boot's glassine.system=PARTUUID= names, mounted read-only for the
+# moment of the read. The record is one-shot: in a deployment's boot (its /etc on
+# userdata), once the values are written and synced, the record is removed (the
+# partition mounted read-write for that only); a failed removal is retried at the next
+# start, and a record found with the done marker present is removed, not applied again. A missing or invalid record, or an id
+# this list doesn't know, leaves the defaults (English (US), the US layout). It never
+# fails the boot. On the first start's bare boot /etc is in memory, so the deployment's
+# first boot writes them again, into its own /etc.
+# Provisional home: a PC's settings service belongs in GlassineOS/packages; it is here
+# until it moves there.
+
+description="Apply the language and keyboard layout chosen in the installer"
+
+depend() {
+	need localmount
+	after udev-settle
+	before loadkmap
+}
+
+DONE=/etc/glassine/settings-applied
+MNT=/run/glassine-settings-boot
+
+boot_partition() {
+	u=$(sed -n 's/.*glassine\.system=PARTUUID=\([0-9a-fA-F-]*\).*/\1/p' /proc/cmdline | tr 'A-F' 'a-f')
+	[ -n "$u" ] || return 1
+	i=0
+	while [ ! -e "/dev/disk/by-partuuid/$u" ] && [ $i -lt 10 ]; do sleep 0.5; i=$((i + 1)); done
+	s=$(readlink -f "/dev/disk/by-partuuid/$u") && [ -b "$s" ] || return 1
+	d=$(readlink -f "/sys/class/block/${s##*/}/..") && d=${d##*/}
+	[ -d "/sys/block/$d" ] || return 1
+	b=''
+	for p in /sys/block/"$d"/"$d"*; do
+		[ -f "$p/partition" ] || continue
+		grep -qx 'E:ID_PART_ENTRY_NAME=glassine-boot' "/run/udev/data/b$(cat "$p/dev")" 2>/dev/null || continue
+		[ -z "$b" ] || return 1
+		b=/dev/${p##*/}
+	done
+	[ -n "$b" ] && echo "$b"
+}
+
+# persistent: this boot is a deployment's (its /etc on userdata), not the first
+# start's bare boot (/run/glassine/booted "bare:<base>", /etc in memory)
+persistent() {
+	b=$(cat /run/glassine/booted 2>/dev/null)
+	[ -n "$b" ] && case $b in bare:*) false ;; *) true ;; esac
+}
+
+# remove_record BOOT: the settings record off the boot partition, mounted read-write
+# for that only; a failure is said and retried at the next start
+remove_record() {
+	mkdir -p "$MNT"
+	if mount -t vfat -o rw,nodev,nosuid,noexec "$1" "$MNT" 2>/dev/null; then
+		rm -f "$MNT/glassine/settings.rec" && sync
+		[ -e "$MNT/glassine/settings.rec" ] && r=1 || r=0
+		umount "$MNT" 2>/dev/null || r=1
+	else
+		r=1
+	fi
+	rmdir "$MNT" 2>/dev/null
+	if [ $r = 0 ]; then
+		einfo "glassine-settings: the settings record removed from the boot partition"
+	else
+		ewarn "glassine-settings: the settings record stays on $1 for now (removed at the next start)"
+	fi
+	return 0
+}
+
+start() {
+	. /usr/lib/glassine-settings.sh || return 0
+	boot=$(boot_partition) || { [ -e "$DONE" ] || einfo "glassine-settings: no boot partition found: defaults kept"; return 0; }
+	mkdir -p "$MNT"
+	mount -t vfat -o ro,nodev,nosuid,noexec "$boot" "$MNT" 2>/dev/null || { rmdir "$MNT" 2>/dev/null; return 0; }
+	have=no
+	[ -e "$MNT/glassine/settings.rec" ] && have=yes
+	rec=$(gs_record "$MNT/glassine/settings.rec")
+	ok=$?
+	umount "$MNT" 2>/dev/null
+	rmdir "$MNT" 2>/dev/null
+	if [ -e "$DONE" ]; then
+		# applied before: a record left over is removed, never applied again
+		[ $have = yes ] && persistent && remove_record "$boot"
+		return 0
+	fi
+	ebegin "Applying the language and keyboard chosen in the installer"
+	if [ $ok != 0 ]; then
+		# no record (an install without one) or a spoiled one: the defaults, for good
+		mkdir -p /etc/glassine && echo "none" > "$DONE"
+		eend 0 "no valid settings record: defaults kept"
+		[ $have = yes ] && persistent && sync && remove_record "$boot"
+		return 0
+	fi
+	l=$(echo "$rec" | sed -n 's/^language=//p')
+	k=$(echo "$rec" | sed -n 's/^keyboard=//p')
+	if lv=$(gs_lang "$l"); then
+		mkdir -p /etc/profile.d
+		printf '# glassine-settings: the language chosen in the installer\nexport LANG=%s\n' "$lv" > /etc/profile.d/glassine-locale.sh
+	fi
+	if km=$(gs_keymap "$k") && [ -r "$km" ]; then
+		printf '# glassine-settings: the keyboard layout chosen in the installer (%s)\nKEYMAP="%s"\n' "$k" "$km" > /etc/conf.d/loadkmap
+	fi
+	mkdir -p /etc/glassine
+	printf 'language=%s\nkeyboard=%s\n' "$l" "$k" > "$DONE"
+	m="glassine-settings: language ${l:-none} (${lv:-unknown}), keyboard ${k:-none} (${km:-unknown}) applied"
+	echo "<6>$m" > /dev/kmsg 2>/dev/null
+	eend 0
+	einfo "$m"
+	# one-shot: once /etc holds them on userdata, the boot partition gives them up
+	persistent && sync && remove_record "$boot"
+	return 0
+}

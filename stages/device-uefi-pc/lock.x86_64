@@ -106,6 +106,7 @@ inih=62-r0
 jansson=2.15.0-r0
 json-c=0.18-r1
 json-glib=1.10.8-r0
+kbd-bkeymaps=2.8.0-r0
 kmod-libs=34.2-r1
 kmod=34.2-r1
 lame-libs=3.100-r5
