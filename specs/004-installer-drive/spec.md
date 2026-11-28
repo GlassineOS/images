@@ -169,7 +169,10 @@ offer it and the download can be checked before it is written to a stick.
   wrote to the installed boot partition's settings record (boot `docs/boot-partition.md`,
   "The settings record"): once per system, before the console's keymap is loaded, it
   sets the console keymap of that layout and that language for its shells; the person's
-  later changes there are kept. A missing or invalid record, or an id it doesn't know,
+  later changes there are kept. Once both are kept in the system's own configuration on
+  its data partition, it removes the record from the boot partition; a removal that
+  fails is done at a later start, and a record found after they were applied is
+  removed, never applied again. A missing or invalid record, or an id it doesn't know,
   leaves English (US) and the US layout, and never stops a start.
 - **FR-009**: The installer refuses the drive as a target and as the place of a backup of
   a disk it writes (installer spec 001, edge cases; its inspection names the disk holding
@@ -198,7 +201,7 @@ offer it and the download can be checked before it is written to a stick.
   and the record is on the data partition. It installs with a language and a keyboard
   layout that aren't the defaults, and checks that the session has that layout's console
   keymap, that the plan names both, and that the installed system starts with both
-  (its console keymap and its language).
+  (its console keymap and its language) while the record is gone from its boot partition.
 - **FR-012**: The test hook, for the test only: the kernel command-line word
   `glassine.drive.test=install:<serial>` makes the session, at its start, run the checks
   of FR-011 (the first console's shell, the greeting, the plan) and install on the disk with that serial number,

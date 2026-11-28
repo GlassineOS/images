@@ -27,7 +27,8 @@ console on an installed set, a start of it, the disk's checks):
      start (grows the pool, formats userdata, selects the first deployment, reboots),
      boot 2 boots that deployment, which the boot-success step accepts before the power
      button is pressed; the boot partition's settings record names de and de, and the
-     deployment's /etc has the de console keymap and LANG=de_DE.UTF-8.
+     deployment's /etc has the de console keymap and LANG=de_DE.UTF-8, and the record is
+     gone from the boot partition afterwards.
 
 Every result is a line "QTEST ok|FAIL ..."; exit 0 when none failed.
 """
@@ -242,6 +243,8 @@ def main():
     res(not {'glassine-settings', 'loadkmap'} & set(failed), f'boot 2: glassine-settings and loadkmap started ({failed})')
     T.disk_check(2, disk, dby, base_id, krel, dep)
     settings_check(disk, dby['glassine-userdata'], dep, T)
+    res(T.fat_get(cw, f'{disk}@@{bootp[4] * 512}', 'glassine/settings.rec') is None,
+        'after boot 2: the settings record is gone from the boot partition (one-shot), the values kept in /etc')
     return finish(T)
 
 

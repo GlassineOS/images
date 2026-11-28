@@ -458,7 +458,8 @@ partition read-write for the record and the backup only, and the installer asks 
 confirmation. The installer writes the two choices to the installed boot partition's
 settings record; the PC's base applies them once per system at start (the
 `glassine-settings` service of `stages/device-uefi-pc`: `/etc/conf.d/loadkmap`,
-`/etc/profile.d/glassine-locale.sh`). The installer refuses the drive as a target: it runs from the drive's data
+`/etc/profile.d/glassine-locale.sh`) and, in the deployment's boot, removes the record
+from the boot partition. The installer refuses the drive as a target: it runs from the drive's data
 partition, so its inspection names that disk.
 
 `scripts/test-installer-drive-qemu.sh (--drive IMAGE | RELEASE_DIR)` (CI: boot-qemu's
@@ -471,7 +472,8 @@ from the drive and refuses a plan onto it, installs on the disk with that serial
 answering the confirmation itself, and powers off. It acts only on a disk
 whose serial begins with `glassine-ci-`, and no drive as made carries it. The disk then
 starts alone through its firmware entry, the first start and the first deployment's
-accept, and the deployment's `/etc` holds the German keymap and `LANG=de_DE.UTF-8`. On `main`, the tested drive is published with its PC release as
+accept, the deployment's `/etc` holds the German keymap and `LANG=de_DE.UTF-8`, and the
+settings record is gone from the boot partition. On `main`, the tested drive is published with its PC release as
 `glassine-drive-<base-id>.img.xz`, named in the published `release.json` under `installer_drive`
 (docs/artifacts.md, "Published PC releases").
 
