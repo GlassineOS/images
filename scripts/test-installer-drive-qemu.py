@@ -15,8 +15,10 @@ console on an installed set, a start of it, the disk's checks):
      machine: the drive as a removable USB stick, a blank 32 GiB NVMe disk (serial
      glassine-ci-0), no network. The firmware starts the drive's loader from its
      removable-media path, the loader the session, and the session's hook checks that the
-     installer runs from the drive and refuses a plan onto it, installs on the NVMe disk
-     and powers off;
+     installer runs from the drive and refuses a plan onto it, sets the language and
+     keyboard de without asking (glassine.drive.test.settings=de,de: the console keymap
+     there), plans with them added by glassine-drive, installs on the NVMe disk with them
+     as choices and powers off;
   2. the drive afterwards: its boot partition byte for byte as before the start (the
      loader wrote no record), the pool image unchanged, the installation record in
      records/ on its data partition;
@@ -24,7 +26,8 @@ console on an installed set, a start of it, the disk's checks):
      loader, the installed set (with the console added, console_on); boot 1 is the first
      start (grows the pool, formats userdata, selects the first deployment, reboots),
      boot 2 boots that deployment, which the boot-success step accepts before the power
-     button is pressed.
+     button is pressed; the boot partition's settings record names de and de, and the
+     deployment's /etc has the de console keymap and LANG=de_DE.UTF-8.
 
 Every result is a line "QTEST ok|FAIL ..."; exit 0 when none failed.
 """
@@ -33,6 +36,9 @@ from pathlib import Path
 
 GIB = 1 << 30
 TEST_SERIAL = 'glassine-ci-0'
+# the language and keyboard the session sets without asking and gives the installer (not
+# the defaults, so the installed system shows they arrived)
+LANGUAGE, KEYBOARD = 'de', 'de'
 
 
 def load(path, name):
@@ -106,7 +112,7 @@ def main():
     res('glassine.drive.test=' not in cmd0, 'the drive as made carries no test hook')
     res(f'glassine.img={sid}' in cmd0.split() and 'glassine.system=PARTUUID=00000000-0000-0000-0000-000000000000' in cmd0.split(),
         f'the session\'s command line: {cmd0}')
-    hook = T.with_console(cmd0) + f' glassine.drive.test=install:{TEST_SERIAL}'
+    hook = T.with_console(cmd0) + f' glassine.drive.test=install:{TEST_SERIAL} glassine.drive.test.settings={LANGUAGE},{KEYBOARD}'
     (cw / 'set.rec').write_bytes(T.record_text([(k, hook if k == 'cmdline' else v) for k, v in lines]))
     R.run('mcopy', '-o', '-i', img, cw / 'set.rec', f'::/glassine/recovery/{sid}/set.rec')
     esp_before = range_sha(drive, eoff, esize)
@@ -168,10 +174,17 @@ def main():
     res('test hook: the first console\'s inittab line: yes' in text, 'the first console logs in to the drive\'s shell (inittab)')
     m0 = re.search(r'test hook: a shell on the first console: (\S+) \(cursor (\S*)\)', text)
     res(m0 is not None and m0.group(1) != 'none' and m0.group(2) == '1', f'a shell on the first console, the cursor on ({m0.group(0) if m0 else "none"})')
+    ms = re.search(r'test hook: settings (\S+) (\S+): exit (\d+)', text)
+    res(ms is not None and ms.groups() == (LANGUAGE, KEYBOARD, '0'), f'the session takes the language and keyboard without asking ({ms.group(0) if ms else "none"})')
+    mk = re.search(r'test hook: the session\'s keymap: (\S+) (\S+)', text)
+    res(mk is not None and mk.group(2) == 'present' and f'/{KEYBOARD}.bmap.gz' in mk.group(1), f'the session has the console keymap ({mk.group(0) if mk else "none"})')
     mw = re.search(r'test hook: welcome: exit (\d+): (\d+) line', text)
     res(mw is not None and mw.group(1) == '0' and mw.group(2) != '0', f'the greeting names the release ({mw.group(0) if mw else "none"})')
     mp = re.search(r'test hook: glassine-drive plan onto disk (\d+): exit (\d+)', text)
     res(mp is not None and mp.group(2) == '0', f'glassine-drive plan onto the NVMe disk ({mp.group(0) if mp else "none"})')
+    mc = re.search(r'test hook: the plan\'s settings: (.*)', text)
+    res(mc is not None and f'language = {LANGUAGE};' in mc.group(1) and f'keyboard = {KEYBOARD};' in mc.group(1),
+        f'glassine-drive plan gives the installer the session\'s language and keyboard ({mc.group(0) if mc else "none"})')
     m = re.search(r'test hook: the installer runs from disk: (\d+) (\S+)', text)
     res(m is not None and m.group(2) == 'executable', f'the installer names the drive as the disk it runs from ({m.group(0) if m else "none"})')
     m2 = re.search(r'test hook: a plan onto the drive: exit (\d+): (.*)', text)
@@ -205,6 +218,9 @@ def main():
     if not res(all(p in dby for p in ('glassine-boot', 'glassine-system', 'glassine-userdata')), f'the installed partitions: {[e[6] for e in t]}'):
         return finish(T)
     bootp = dby['glassine-boot']
+    sr = T.fat_get(cw, f'{disk}@@{bootp[4] * 512}', 'glassine/settings.rec')
+    srl = dict(T.record_lines(sr)) if sr else {}
+    res(srl.get('language') == LANGUAGE and srl.get('keyboard') == KEYBOARD, f'the installed boot partition\'s settings record: {srl}')
     lr = T.loader_record(cw, disk, bootp)
     kid = lr.get('default', '')
     n = T.console_on(R, cw, disk, bootp, f'glassine/sets/{kid}', 'default')
@@ -219,8 +235,37 @@ def main():
     rc, text = T.boot_set(args, cw, 2, disk, None, None, '', vars_fd, until='glassine-deploy-accept: checking', then=args.accept_wait)
     res(f'deployment {dep}' in text and 'switch_root' in text, f'boot 2: the initramfs started deployment {dep}')
     res(rc == 0, f'boot 2: powered off by its power button (qemu exit {rc})')
+    ma = re.search(r'glassine-settings: language (\S+) \((\S+)\), keyboard (\S+) \((\S+)\) applied', text)
+    res(ma is not None and ma.group(1) == LANGUAGE and ma.group(3) == KEYBOARD and ma.group(4).endswith(f'/{KEYBOARD}.bmap.gz'),
+        f'boot 2: the chosen language and keyboard applied ({ma.group(0) if ma else "none"})')
+    failed = sorted(set(re.findall(r'ERROR: (\S+) failed to start', text)))
+    res(not {'glassine-settings', 'loadkmap'} & set(failed), f'boot 2: glassine-settings and loadkmap started ({failed})')
     T.disk_check(2, disk, dby, base_id, krel, dep)
+    settings_check(disk, dby['glassine-userdata'], dep, T)
     return finish(T)
+
+
+def settings_check(disk, datap, dep, T):
+    """The installed system's /etc (deployment dep's upper layer on userdata): the console
+    keymap and the language chosen in the session, once applied."""
+    res = T.res
+    l = T.loop(disk, datap)
+    try:
+        os.makedirs('/u', exist_ok=True)
+        T.sh('mount', '-t', 'ext4', '-o', 'ro,noload', l, '/u')
+        try:
+            etc = Path(f'/u/media/glassine/deployments/{dep}/switch/etc')
+            def text(rel):
+                f = etc / rel
+                return f.read_text() if f.is_file() else ''
+            km, loc, done = text('conf.d/loadkmap'), text('profile.d/glassine-locale.sh'), text('glassine/settings-applied')
+            res(f'KEYMAP="/usr/share/bkeymaps/{KEYBOARD}/{KEYBOARD}.bmap.gz"' in km, f'the installed /etc/conf.d/loadkmap: {km.strip()!r}')
+            res('export LANG=de_DE.UTF-8' in loc, f'the installed /etc/profile.d/glassine-locale.sh: {loc.strip()!r}')
+            res(done == f'language={LANGUAGE}\nkeyboard={KEYBOARD}\n', f'the installed /etc/glassine/settings-applied: {done!r}')
+        finally:
+            T.sh('umount', '/u')
+    finally:
+        T.sh('losetup', '-d', l)
 
 
 def finish(T):

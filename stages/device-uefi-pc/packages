@@ -11,3 +11,7 @@ glassine-bootimg
 # build-boot-modules.sh (the uefi hand-off): modprobe/depmod and the archive
 cpio
 kmod
+# the console keymaps (busybox's loadkmap reads them): the keyboard layout chosen in
+# the installer, set at every start by glassine-settings (rootfs/), and in the
+# installer drive's session
+kbd-bkeymaps

@@ -1,0 +1,83 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The language and keyboard layout the person chose in the installer (installer 001
+# FR-012d): the installer leaves them in the boot partition's settings record
+# (GlassineOS/boot docs/boot-partition.md, "The settings record"). Once per system,
+# before the console keymap is loaded, this writes them where the system reads them:
+#
+#   /etc/conf.d/loadkmap               KEYMAP= the layout's console keymap (loadkmap,
+#                                      in the boot runlevel, loads it at every start)
+#   /etc/profile.d/glassine-locale.sh  LANG= the language (as GlassineOS/shell's
+#                                      first-run setup writes it)
+#   /etc/glassine/settings-applied     the record's values: done; the person's own
+#                                      changes afterwards are never overwritten
+#
+# The boot partition is the one named glassine-boot on the disk of the system
+# partition this boot's glassine.system=PARTUUID= names, mounted read-only for the
+# moment of the read; nothing on it is written. A missing or invalid record, or an id
+# this list doesn't know, leaves the defaults (English (US), the US layout). It never
+# fails the boot. On the first start's bare boot /etc is in memory, so the deployment's
+# first boot writes them again, into its own /etc.
+# Provisional home: a PC's settings service belongs in GlassineOS/packages; it is here
+# until it moves there.
+
+description="Apply the language and keyboard layout chosen in the installer"
+
+depend() {
+	need localmount
+	after udev-settle
+	before loadkmap
+}
+
+DONE=/etc/glassine/settings-applied
+MNT=/run/glassine-settings-boot
+
+boot_partition() {
+	u=$(sed -n 's/.*glassine\.system=PARTUUID=\([0-9a-fA-F-]*\).*/\1/p' /proc/cmdline | tr 'A-F' 'a-f')
+	[ -n "$u" ] || return 1
+	i=0
+	while [ ! -e "/dev/disk/by-partuuid/$u" ] && [ $i -lt 10 ]; do sleep 0.5; i=$((i + 1)); done
+	s=$(readlink -f "/dev/disk/by-partuuid/$u") && [ -b "$s" ] || return 1
+	d=$(readlink -f "/sys/class/block/${s##*/}/..") && d=${d##*/}
+	[ -d "/sys/block/$d" ] || return 1
+	b=''
+	for p in /sys/block/"$d"/"$d"*; do
+		[ -f "$p/partition" ] || continue
+		grep -qx 'E:ID_PART_ENTRY_NAME=glassine-boot' "/run/udev/data/b$(cat "$p/dev")" 2>/dev/null || continue
+		[ -z "$b" ] || return 1
+		b=/dev/${p##*/}
+	done
+	[ -n "$b" ] && echo "$b"
+}
+
+start() {
+	[ -e "$DONE" ] && return 0
+	. /usr/lib/glassine-settings.sh || return 0
+	ebegin "Applying the language and keyboard chosen in the installer"
+	boot=$(boot_partition) || { eend 0 "no boot partition found: defaults kept"; return 0; }
+	mkdir -p "$MNT"
+	mount -t vfat -o ro,nodev,nosuid,noexec "$boot" "$MNT" 2>/dev/null || { eend 0 "$boot doesn't mount: defaults kept"; return 0; }
+	rec=$(gs_record "$MNT/glassine/settings.rec")
+	ok=$?
+	umount "$MNT" 2>/dev/null
+	rmdir "$MNT" 2>/dev/null
+	if [ $ok != 0 ]; then
+		# no record (an install without one) or a spoiled one: the defaults, for good
+		mkdir -p /etc/glassine && echo "none" > "$DONE"
+		eend 0 "no valid settings record: defaults kept"
+		return 0
+	fi
+	l=$(echo "$rec" | sed -n 's/^language=//p')
+	k=$(echo "$rec" | sed -n 's/^keyboard=//p')
+	if lv=$(gs_lang "$l"); then
+		mkdir -p /etc/profile.d
+		printf '# glassine-settings: the language chosen in the installer\nexport LANG=%s\n' "$lv" > /etc/profile.d/glassine-locale.sh
+	fi
+	if km=$(gs_keymap "$k") && [ -r "$km" ]; then
+		printf '# glassine-settings: the keyboard layout chosen in the installer (%s)\nKEYMAP="%s"\n' "$k" "$km" > /etc/conf.d/loadkmap
+	fi
+	mkdir -p /etc/glassine
+	printf 'language=%s\nkeyboard=%s\n' "$l" "$k" > "$DONE"
+	echo "<6>glassine-settings: language ${l:-none} (${lv:-unknown}), keyboard ${k:-none} (${km:-unknown}) applied" > /dev/kmsg 2>/dev/null
+	eend 0
+}
