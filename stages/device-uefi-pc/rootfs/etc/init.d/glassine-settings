@@ -78,6 +78,8 @@ start() {
 	fi
 	mkdir -p /etc/glassine
 	printf 'language=%s\nkeyboard=%s\n' "$l" "$k" > "$DONE"
-	echo "<6>glassine-settings: language ${l:-none} (${lv:-unknown}), keyboard ${k:-none} (${km:-unknown}) applied" > /dev/kmsg 2>/dev/null
+	m="glassine-settings: language ${l:-none} (${lv:-unknown}), keyboard ${k:-none} (${km:-unknown}) applied"
+	echo "<6>$m" > /dev/kmsg 2>/dev/null
 	eend 0
+	einfo "$m"
 }
