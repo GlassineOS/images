@@ -39,13 +39,13 @@ jobs:
             echo "::endgroup::"
             # every device after the first must reuse the generic stages as they are
             if [ $first = 0 ]; then
-              for s in alpine glassine-common eink; do
+              for s in alpine glassine-common desktop eink; do
                 n=$(sed -n "s/^#\([0-9]*\) \[$s [0-9/]*\] RUN .*/\1/p" "/tmp/$d.log" | tail -1)
                 if [ -z "$n" ] || ! grep -qx "#$n CACHED" "/tmp/$d.log"; then
                   echo "::error::$d: stage $s was rebuilt, not reused"; exit 1
                 fi
               done
-              echo "$d: alpine, glassine-common and eink reused from the cache"
+              echo "$d: alpine, glassine-common, desktop and eink reused from the cache"
             fi
             first=0
           done

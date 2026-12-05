@@ -11,8 +11,8 @@ its send stream). Most of GlassineOS's own software isn't packaged yet either, s
 ## Stages
 
 ```
-alpine → glassine-common → eink → device-<name> → finish → validation → base-export
-alpine → glassine-common → device-uefi-pc → finish → validation → base-export   (x86-64)
+alpine → glassine-common → desktop → eink → device-<name> → finish → validation → base-export
+alpine → glassine-common → desktop → device-uefi-pc → finish → validation → base-export   (x86-64)
 ```
 
 Two architectures: the Note Air's chain (and `device-example`) is arm64's, the generic
@@ -24,9 +24,10 @@ keeps a lock for each (below).
 |---|---|
 | `alpine` | Alpine 3.24 and its repositories, plus ours (`glassine-keys`) |
 | `glassine-common` | what every GlassineOS system needs, whatever its display or device; also its system settings: `/etc/fstab` for a deployment's read-only root, and OpenRC starting and stopping services in parallel (`rc_parallel="YES"` in `/etc/rc.conf`; a service whose stop writes a partition must `need localmount`) |
-| `eink` | any e-ink device: the panel daemons, the compositor with the e-ink output, the keyboard, the desktop session, the person's calendars and contacts (`glassine-pim`; `/etc/goa.conf` keeps GNOME Online Accounts, which Evolution Data Server brings when an app installs it, from adding calendar or contact accounts: GlassineOS/pim's account service is the only one) and compressed swap with background-app parking (both enabled at boot) |
+| `desktop` | the desktop on any display, whatever its panel or device ([specs/005](specs/005-desktop-on-pcs/spec.md)): the compositor (`sway-glassine`), the keyboard (`wvkbd-glassine`, English suggestions, handwriting and its samples app), the shell, Home screen, settings and first-run setup (`glassine-shell`, `glassine-home`), the terminal, the person's calendars and contacts (`glassine-pim`; `/etc/goa.conf` keeps GNOME Online Accounts, which Evolution Data Server brings when an app installs it, from adding calendar or contact accounts: GlassineOS/pim's account service is the only one), and the session service `glassine-session`, enabled at boot. Which display the session draws on is the device's stage's to say, in `/etc/glassine/display.conf` (`kind=epd` or `kind=drm`; GlassineOS/shell spec 016); without it the session is the e-ink session. The per-output settings of a device go in `/etc/glassine/sway.d/*.conf`, which both sway configurations include |
+| `eink` | any e-ink device, on `desktop`: the panel daemons (`glassine-epdd`, `glassine-epdd-desktop`, which the session starts), and compressed swap with background-app parking (enabled at boot) |
 | `device-onyx-noteair` | the Onyx Boox Note Air's packages and system configuration, and its `targets/onyx-noteair/board.conf` as `/etc/glassine-bootimg/board.conf` (the board keys the booted system reads) |
-| `device-uefi-pc` | a generic x86-64 PC that boots by UEFI, on `glassine-common` (no e-ink): the EFI system partition's tools (`dosfstools`), the firmware's boot entries (`efibootmgr`), the power button (busybox's `acpid`, enabled at boot), glassine-deploy's `deploy.conf` and `targets/uefi-pc/board.conf` as `/etc/glassine-bootimg/board.conf`, both naming the installer's partitions (`glassine-system`, `glassine-userdata`); the `deploy.conf`'s `KEEP_UPDATES` is derived at the build from the installer's `devices/uefi-pc.toml` (`[data_partition] keep_updates`, `scripts/keep-updates.sh`; `installer-src`, below). Its kernel is `kernel-lts` (below), which also carries the firmware: the base has none |
+| `device-uefi-pc` | a generic x86-64 PC that boots by UEFI, on `desktop` (no e-ink; `/etc/glassine/display.conf` says `kind=drm`, so the session starts no panel daemon): the EFI system partition's tools (`dosfstools`), the firmware's boot entries (`efibootmgr`), the power button (busybox's `acpid`, enabled at boot), glassine-deploy's `deploy.conf` and `targets/uefi-pc/board.conf` as `/etc/glassine-bootimg/board.conf`, both naming the installer's partitions (`glassine-system`, `glassine-userdata`); the `deploy.conf`'s `KEEP_UPDATES` is derived at the build from the installer's `devices/uefi-pc.toml` (`[data_partition] keep_updates`, `scripts/keep-updates.sh`; `installer-src`, below). Its kernel is `kernel-lts` (below), which also carries the firmware: the base has none |
 | `device-example` | a made-up device for testing: CI checks that it builds on the generic stages unchanged. Never shipped |
 | `installer-src` | (a source, not in the tree) GlassineOS/installer at the commit pinned in the Dockerfile (`INSTALLER_COMMIT`): the device descriptions, read by `device-uefi-pc` for its `KEEP_UPDATES`; the same commit as `scripts/test-pc-release-qemu.installer` (the installer CI installs the PC release with), moved together |
 | `finish` | removes build leftovers: the machine ID, apk's log |
@@ -45,7 +46,7 @@ A stage lives in `stages/<stage>/`:
 |---|---|
 | `packages` | plain package names, one per line |
 | `lock` | the whole installed set after this stage on arm64, as `name=version` |
-| `lock.x86_64` | the same on x86-64, for a stage built there (`alpine`, `glassine-common`, `device-uefi-pc`, `initramfs`, `kernel-lts`) |
+| `lock.x86_64` | the same on x86-64, for a stage built there (`alpine`, `glassine-common`, `desktop`, `device-uefi-pc`, `initramfs`, `kernel-lts`) |
 | `rootfs/` | files copied over the tree (any stage). None may belong to a package |
 | `expect` | a device stage's values its finished tree must hold, `FILE KEY=VALUE` per line (the file read as its programs read it); the validation stage checks them. The Note Air's: the partitions and the userdata reserve in `/etc/glassine/deploy.conf` |
 
@@ -54,7 +55,7 @@ seeds go in a stage's `rootfs/` and change only with a new base. Applications ar
 any stage, because people install them as live packages. Generic stages carry no device
 names.
 
-A new device is a new `device-<name>` stage on top of `eink` (or `glassine-common`),
+A new device is a new `device-<name>` stage on top of `eink` (or `desktop`, for a device whose display the kernel drives),
 and nothing above it changes.
 
 ## Locks

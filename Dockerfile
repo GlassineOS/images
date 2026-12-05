@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The root file system of a GlassineOS base, as a chain of stages (GlassineOS/hub#8):
 #
-#   alpine → glassine-common → eink → device-<name> → finish → validation → base-export
+#   alpine → glassine-common → desktop → eink → device-<name> → finish → validation → base-export
 #
 # Each stage installs exactly the versions stages/<stage>/lock names, then compares the
 # whole installed set with the lock and fails if they differ or if a locked version is
@@ -256,8 +256,20 @@ RUN getent group klogd >/dev/null || addgroup -S klogd; \
     getent passwd klogd >/dev/null || adduser -S -D -H -h /dev/null -s /sbin/nologin -G klogd -g klogd klogd
 COPY stages/glassine-common/rootfs/ /
 
-# Any e-ink device: the panel daemons and the e-ink session, started at boot.
-FROM glassine-common AS eink
+# The desktop on any display: compositor, shell, Home, keyboard, settings, first-run setup,
+# calendars and contacts, and the session started at boot. Nothing of a panel, a device or
+# a display kind: which display the session draws on is the device stage's description
+# (/etc/glassine/display.conf), and without one the session is the e-ink session.
+FROM glassine-common AS desktop
+ARG LOCK=check
+RUN --mount=type=bind,source=stages/desktop,target=/run/stage \
+    --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
+    --mount=type=cache,target=/var/cache/apk,sharing=locked \
+    LOCK=$LOCK sh /run/apk-stage.sh
+COPY stages/desktop/rootfs/ /
+
+# Any e-ink device: the panel daemons the desktop's session starts (kind=epd, the default).
+FROM desktop AS eink
 ARG LOCK=check
 RUN --mount=type=bind,source=stages/eink,target=/run/stage \
     --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
@@ -299,8 +311,9 @@ RUN --mount=type=bind,source=scripts/git-fetch.sh,target=/run/git-fetch.sh \
 WORKDIR /src/installer
 
 # A generic x86-64 PC that boots by UEFI (--platform linux/amd64): what every such PC
-# needs and nothing of a display, a panel or a vendor. On glassine-common, not on eink.
-FROM glassine-common AS device-uefi-pc
+# needs and its display, an ordinary one the kernel drives: the desktop, no panel and no
+# vendor. On desktop, not on eink.
+FROM desktop AS device-uefi-pc
 ARG LOCK=check
 RUN --mount=type=bind,source=stages/device-uefi-pc,target=/run/stage \
     --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \

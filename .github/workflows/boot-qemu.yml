@@ -150,6 +150,7 @@ jobs:
           path: |
             .out/test-pc-release-qemu/*.log
             .out/test-pc-release-qemu/*.json
+            .out/test-pc-release-qemu/*.png
             .out/test-installer-drive-qemu/*.log
             .out/installer-drive/*.log
           if-no-files-found: ignore

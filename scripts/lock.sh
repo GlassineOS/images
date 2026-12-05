@@ -9,7 +9,7 @@
 # DEVICE: default every device-* stage that has this architecture's lock, and, for
 # aarch64, every device-* stage with no lock at all (a new device on another
 # architecture is named here once). A device's chain is its FROM line back to the Alpine
-# image (device-onyx-noteair: alpine, glassine-common, eink, device-onyx-noteair).
+# image (device-onyx-noteair: alpine, glassine-common, desktop, eink, device-onyx-noteair).
 # x86_64 also applies the kernel package's rule (scripts/kernel-lock.sh): kernel-lts's
 # firmware and microcode keep their locked versions unless linux-lts moves, and when it
 # moves, LINUX_FIRMWARE_TAG and LINUX_FIRMWARE_TAG_COMMIT in the Dockerfile follow them.

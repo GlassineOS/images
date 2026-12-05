@@ -143,4 +143,10 @@ if [ -r "$e" ]; then
 		[ "$got" = "$want" ] || no "$f: $k is '$got', the device wants '$want' ($e)"
 	done < "$e"
 fi
+# a display the kernel drives carries no panel daemon, not even as a dependency of
+# something (spec 005 FR-002)
+if [ "$( (. /etc/glassine/display.conf >/dev/null 2>&1; printf %s "${kind:-}") )" = drm ]; then
+	grep -qx 'P:glassine-epdd.*' /lib/apk/db/installed 2>/dev/null \
+		&& no "/etc/glassine/display.conf says kind=drm, but a panel daemon (glassine-epdd*) is installed"
+fi
 exit $fail
