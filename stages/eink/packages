@@ -3,3 +3,6 @@
 # display description doesn't say kind=drm (GlassineOS/shell spec 016).
 glassine-epdd
 glassine-epdd-desktop
+# the English word suggestions of the keyboard, here until glassine-predict-judge (which the
+# model needs) builds for x86-64 again: its source checksum is stale, GlassineOS/packages
+glassine-predict-model-en
