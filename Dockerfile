@@ -249,8 +249,11 @@ RUN printf '%s\n' 'overlay / overlay bind,ro 0 0' 'tmpfs /tmp tmpfs nosuid,nodev
 # the same services up. openrc owns the file (protected), hence a RUN; fails if the
 # setting is not where openrc's rc.conf keeps it.
 RUN sed -i 's/^#rc_parallel="NO"$/rc_parallel="YES"/' /etc/rc.conf && grep -qx 'rc_parallel="YES"' /etc/rc.conf
-# busybox-openrc's klogd service runs as the account klogd, which no package makes
-RUN addgroup -S klogd && adduser -S -D -H -h /dev/null -s /sbin/nologin -G klogd -g klogd klogd
+# busybox-openrc's klogd service runs as the account klogd. busybox 1.37.0-r32 (Alpine,
+# 2026-12-01) makes it itself; r31 and before did not, so make it only where it's missing
+# (the same system account either way: -S, no home, nologin, group klogd)
+RUN getent group klogd >/dev/null || addgroup -S klogd; \
+    getent passwd klogd >/dev/null || adduser -S -D -H -h /dev/null -s /sbin/nologin -G klogd -g klogd klogd
 COPY stages/glassine-common/rootfs/ /
 
 # Any e-ink device: the panel daemons and the e-ink session, started at boot.
