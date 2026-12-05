@@ -64,9 +64,10 @@ same desktop for mouse and keyboard.
 
 **Given** a PC whose display is 1920×1280 at about 220 pixels per inch,
 **When** the desktop shows,
-**Then** it is drawn at a scale that makes text and touch targets a usable size (a scale
-between 1.5 and 2), from what the device stage declares for its outputs and what the
-shell derives from the display's reported size; no number for a particular PC is in a
+**Then** it is drawn at a scale that makes text and touch targets a usable size (the
+shell's interface size gives a factor between 1.5 and 2 for such a display), from the
+size the display reports; where a display reports none or a wrong one, the device's stage
+can say how its outputs are set up (FR-003). No number for a particular PC is in a
 generic stage.
 
 ### Scenario 5 – An e-ink device is unchanged (P1)
@@ -110,9 +111,9 @@ generic stage.
   up and stable; it asks for a panel's daemon only where the display description says an
   e-ink panel is in use.
 - **FR-007**: The first-run setup, the shell and Home, the settings, the on-screen
-  keyboard and the notification and portal services work on the PC as they do on an e-ink
-  device. A page of the settings that only concerns an e-ink panel is absent where there is
-  none.
+  keyboard and the notification and portal services are the programs of an e-ink device,
+  not copies: they start and work on the PC. The settings' pages for an e-ink panel's
+  tuning have nothing to change there (hiding them is the settings' own business).
 
 ### Packages
 
