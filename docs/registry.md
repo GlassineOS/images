@@ -28,15 +28,15 @@ cache (`mode=max`), at `ghcr.io/glassineos/images-cache:<export>` (arm64) or
 `images-cache:<export>-<arch>` (any other architecture, such as `kernel-export-amd64`).
 
 A target has all four unless its target file names fewer with `exports=`. The generic
-x86-64 PC (`targets/uefi-pc`: `arch=x86_64`, `kernel=lts`, `exports=kernel-export`) has
-only the kernel: Alpine's `linux-lts` package with its firmware and microcode packages
+x86-64 PC (`targets/uefi-pc`: `arch=x86_64`, `kernel=stable`, `exports=kernel-export`) has
+only the kernel: Alpine's `linux-stable` package with its firmware and microcode packages
 (README, "The x86-64 kernel"). It has no device tree or boot image (the loader assembles
-a kernel set). Its key holds `stages/kernel-lts/lock.x86_64`, so a build whose lock is
+a kernel set). Its key holds `stages/kernel-stable/lock.x86_64`, so a build whose lock is
 unchanged pulls the export published under that key. That matters because Alpine keeps
 only its newest versions: when the lock refresh holds the firmware for an unchanged
-`linux-lts` (`scripts/kernel-lock.sh`) and Alpine has dropped a held version, the
+`linux-stable` (`scripts/kernel-lock.sh`) and Alpine has dropped a held version, the
 export can no longer be built from the repositories, but it is still pulled. Only a
-refresh that moves `linux-lts` changes the key, and then every locked version is the
+refresh that moves `linux-stable` changes the key, and then every locked version is the
 newest Alpine offers. A target's `kernel=` sets the `KERNEL` build argument of its
 builds and keys.
 
@@ -128,7 +128,7 @@ in.<export>=<key>            ... sorted by export
   |---|---|---|
   | `JOBS` | every key | parallel jobs: the same output |
   | `KCACHE` | every key | the id of the kernel's cache mount: an empty mount gives the same bytes |
-  | `LOCK` | every key | check or refresh: a build that passes the check installs exactly the lock, which is in the key (a refresh build is never published; `kernel-lts` lays out no tree in it) |
+  | `LOCK` | every key | check or refresh: a build that passes the check installs exactly the lock, which is in the key (a refresh build is never published; `kernel-stable` lays out no tree in it) |
   | `LINUX_FIRMWARE` | every key | where the firmware is downloaded from: each file is pinned by its checksum |
   | `BOOT` | every key | where GlassineOS/boot is fetched from: the commit fixes the content, and no output names the address |
   | `LINUX` | `dtb-export` | `kernel.manifest` names the kernel's repository (`source=`), a device tree's record doesn't |

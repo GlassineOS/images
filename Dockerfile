@@ -148,8 +148,8 @@ ADD --checksum=sha256:5f6acad870790f7e23150a30cab85c643f926266bf16e6a63acbde4257
 ADD --checksum=sha256:0bbfd2c3ec95c4ec047923243ed647026e1cbe26d18d3e632361c81753506e23 \
     ${RPI_FIRMWARE_NONFREE}/debian/copyright /out/copyright.rpi-firmware-nonfree
 
-# The kernel of a generic x86-64 PC (KERNEL=lts, --platform linux/amd64): Alpine's
-# linux-lts, installed as a package at the version stages/kernel-lts/lock.x86_64 names,
+# The kernel of a generic x86-64 PC (KERNEL=stable, --platform linux/amd64): Alpine's
+# linux-stable, installed as a package at the version stages/kernel-stable/lock.x86_64 names,
 # not compiled here, with the linux-firmware packages for common PC hardware and the CPU
 # microcode. Its tree is the shape kernel-export's contract gives a device's modules
 # subvolume (modules/<release>/: the modules and depmod's files, firmware/ with the
@@ -157,9 +157,9 @@ ADD --checksum=sha256:0bbfd2c3ec95c4ec047923243ed647026e1cbe26d18d3e632361c81753
 # vmlinuz and the early microcode archives in microcode/. From the Alpine image itself
 # (the kernel is Alpine's; the alpine stage, with our repository, comes later in this
 # file).
-FROM ${ALPINE} AS kernel-lts
+FROM ${ALPINE} AS kernel-stable
 ARG LOCK=check
-RUN --mount=type=bind,source=stages/kernel-lts,target=/run/stage \
+RUN --mount=type=bind,source=stages/kernel-stable,target=/run/stage \
     --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
@@ -170,7 +170,7 @@ ARG LINUX_FIRMWARE_TAG
 RUN --mount=type=bind,source=scripts/kernel-package.sh,target=/run/kernel-package.sh \
     --mount=type=bind,from=firmware-licenses-pc,source=/out,target=/run/firmware-licenses \
     if [ "$LOCK" = refresh ]; then mkdir -p /out; \
-    else FIRMWARE_TAG=$LINUX_FIRMWARE_TAG sh /run/kernel-package.sh linux-lts /boot/vmlinuz-lts; fi
+    else FIRMWARE_TAG=$LINUX_FIRMWARE_TAG sh /run/kernel-package.sh linux-stable /boot/vmlinuz-stable; fi
 
 FROM kernel-${KERNEL} AS kernel
 FROM scratch AS kernel-export

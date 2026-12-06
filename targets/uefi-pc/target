@@ -3,8 +3,8 @@ format=1
 # publishes for it. No device tree and no boot image (the loader assembles a kernel set;
 # GlassineOS/boot spec 010), so its only registry export is the kernel.
 #   arch     the target's CPU architecture
-#   kernel   the kernel stage it boots: kernel-<kernel> (Alpine's linux-lts as a package)
+#   kernel   the kernel stage it boots: kernel-<kernel> (Alpine's linux-stable as a package)
 #   exports  the registry exports it has (docs/registry.md); default all four
 arch=x86_64
-kernel=lts
+kernel=stable
 exports=kernel-export

@@ -3,7 +3,7 @@
 # Host test of a distribution kernel's rule (GlassineOS/boot's docs/kernel-artifacts.md,
 # "A distribution's kernel"), without a build or the network:
 # - scripts/kernel-lock.sh hold on made-up refreshes: only firmware moved → firmware and
-#   microcode held at their locked versions, everything else moves; linux-lts moved (also
+#   microcode held at their locked versions, everything else moves; linux-stable moved (also
 #   only its revision) → all move; no old lock → nothing held; a firmware package only
 #   one side names is reported.
 # - scripts/kernel-lock.sh tag: the tag and its commit follow the firmware version (an
@@ -29,29 +29,29 @@ busybox=1.37.0-r31
 intel-ucode=20260812-r0
 linux-firmware-dell=20260519-r0
 linux-firmware-intel=20260519-r0
-linux-lts=6.18.63-r0
+linux-stable=7.1.5-r0
 musl=1.2.6-r3
 EOF
 # only firmware, microcode and musl moved
 sed 's/20260519-r0/20260620-r0/; s/20260812-r0/20260915-r0/; s/musl=1.2.6-r3/musl=1.2.6-r4/' "$O/old" > "$O/new"
 $KL hold "$O/old" "$O/new" > "$O/hold.out"
-check "hold: only firmware moved: the kernel is held"               'grep -qx "kernel held 6.18.63-r0" "$O/hold.out"'
+check "hold: only firmware moved: the kernel is held"               'grep -qx "kernel held 7.1.5-r0" "$O/hold.out"'
 check "hold: firmware and microcode keep their locked versions"     'grep -qx "linux-firmware-intel=20260519-r0" "$O/new" && grep -qx "linux-firmware-dell=20260519-r0" "$O/new" && grep -qx "amd-ucode=20260519-r0" "$O/new" && grep -qx "intel-ucode=20260812-r0" "$O/new"'
 check "hold: other packages move"                                   'grep -qx "musl=1.2.6-r4" "$O/new"'
 check "hold: each held package is named"                            'grep -qx "held intel-ucode 20260812-r0 20260915-r0" "$O/hold.out" && [ "$(grep -c "^held " "$O/hold.out")" = 4 ]'
 check "hold: the lock stays sorted, one line each"                  '[ "$(LC_ALL=C sort "$O/new")" = "$(cat "$O/new")" ] && [ "$(wc -l < "$O/new")" = 7 ]'
-# linux-lts moved: everything moves
-sed 's/20260519-r0/20260620-r0/; s/linux-lts=6.18.63-r0/linux-lts=6.18.70-r0/' "$O/old" > "$O/new2"
+# linux-stable moved: everything moves
+sed 's/20260519-r0/20260620-r0/; s/linux-stable=7.1.5-r0/linux-stable=7.1.9-r0/' "$O/old" > "$O/new2"
 cp "$O/new2" "$O/new2.want"
 $KL hold "$O/old" "$O/new2" > "$O/hold2.out"
-check "hold: linux-lts moved: all move"                            'grep -qx "kernel moved 6.18.63-r0 6.18.70-r0" "$O/hold2.out" && cmp -s "$O/new2" "$O/new2.want"'
-sed 's/20260519-r0/20260620-r0/; s/linux-lts=6.18.63-r0/linux-lts=6.18.63-r1/' "$O/old" > "$O/new3"
+check "hold: linux-stable moved: all move"                            'grep -qx "kernel moved 7.1.5-r0 7.1.9-r0" "$O/hold2.out" && cmp -s "$O/new2" "$O/new2.want"'
+sed 's/20260519-r0/20260620-r0/; s/linux-stable=7.1.5-r0/linux-stable=7.1.5-r1/' "$O/old" > "$O/new3"
 cp "$O/new3" "$O/new3.want"
 $KL hold "$O/old" "$O/new3" > "$O/hold3.out"
-check "hold: a new revision of linux-lts is a move"                 'grep -q "^kernel moved" "$O/hold3.out" && cmp -s "$O/new3" "$O/new3.want"'
+check "hold: a new revision of linux-stable is a move"                 'grep -q "^kernel moved" "$O/hold3.out" && cmp -s "$O/new3" "$O/new3.want"'
 cp "$O/new2.want" "$O/new4"
 $KL hold "$O/missing" "$O/new4" > "$O/hold4.out"
-check "hold: no old lock: nothing held"                            'grep -qx "kernel new 6.18.70-r0" "$O/hold4.out" && cmp -s "$O/new4" "$O/new2.want"'
+check "hold: no old lock: nothing held"                            'grep -qx "kernel new 7.1.9-r0" "$O/hold4.out" && cmp -s "$O/new4" "$O/new2.want"'
 grep -v linux-firmware-dell "$O/old" | sed 's/20260519-r0/20260620-r0/' > "$O/new5"
 echo linux-firmware-xe=20260620-r0 >> "$O/new5"
 $KL hold "$O/old" "$O/new5" > "$O/hold5.out"
@@ -77,7 +77,7 @@ cp "$O/Dockerfile" "$O/Dockerfile.orig"
 printf 'pkgname=linux-firmware\npkgver=20260620\n_rpi_bt=aaaa\n_rpi_brcm=bbbb\n' > "$O/APKBUILD"
 export LINUX_FIRMWARE_GIT="$G" APKBUILD_URL="file://$O/APKBUILD"
 $KL tag "$O/new2.want" "$O/Dockerfile" > "$O/tag.out" 2>&1 && rc=0 || rc=$?
-check "tag: linux-lts moved: the tag follows the firmware"         '[ $rc = 0 ] && grep -qx "ARG LINUX_FIRMWARE_TAG=20260620" "$O/Dockerfile"'
+check "tag: linux-stable moved: the tag follows the firmware"         '[ $rc = 0 ] && grep -qx "ARG LINUX_FIRMWARE_TAG=20260620" "$O/Dockerfile"'
 check "tag: its commit is the annotated tag's peeled commit"       'grep -qx "ARG LINUX_FIRMWARE_TAG_COMMIT=$C2" "$O/Dockerfile" && [ "$(grep -c "^ARG" "$O/Dockerfile")" = 6 ]'
 cp "$O/Dockerfile" "$O/Dockerfile.moved"
 $KL tag "$O/new2.want" "$O/Dockerfile" > "$O/tag2.out" 2>&1
@@ -103,7 +103,7 @@ check "tag: the APKBUILD unreadable: moved, with a warning"        '[ $rc = 0 ] 
 
 # --- kernel-release-check
 RC="python3 -I $P/scripts/kernel-release-check"
-REL=6.18.63-0-lts
+REL=7.1.5-0-stable
 mkk() {	# mkk DIR FIRMWARE-BYTES: a kernel export
 	rm -rf "$1"; mkdir -p "$1/modules/$REL/firmware/intel" "$1/modules/$REL/kernel"
 	echo vmlinuz > "$1/modules/$REL/vmlinuz"; echo mod > "$1/modules/$REL/kernel/a.ko"
@@ -126,7 +126,7 @@ check "release check: only the firmware changed: fails, naming the release" '[ $
 $RC "$O/k2" --artifacts "$O/empty" --no-registry > "$O/rc3.out" 2>&1 && rc=0 || rc=$?
 check "release check: an unpublished release passes"                '[ $rc = 0 ] && grep -q "not published yet" "$O/rc3.out"'
 mkdir -p "$O/art2/t/releases/20261101-1" "$O/art2/t/releases/20261102-1"
-echo '{"artifacts": {"kernel": {"kernel_release": "6.1.0-0-lts"}}}' > "$O/art2/t/releases/20261102-1/release.json"
+echo '{"artifacts": {"kernel": {"kernel_release": "6.1.0-0-stable"}}}' > "$O/art2/t/releases/20261102-1/release.json"
 echo '{"artifacts": {"kernel": {"kernel_release": "'"$REL"'"}}}' > "$O/art2/t/releases/20261101-1/release.json"
 $RC "$O/k2" --artifacts "$O/art2" --no-registry > "$O/rc4.out" 2>&1 && rc=0 || rc=$?
 check "release check: an older release folder isn't the newest"     '[ $rc = 0 ]'

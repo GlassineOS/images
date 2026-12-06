@@ -3,7 +3,7 @@
 # The lock rule of a distribution's kernel (GlassineOS/boot's docs/kernel-artifacts.md,
 # "A distribution's kernel"): its firmware and microcode move only together with the
 # kernel package, so a tree never changes under one release. scripts/lock.sh runs both
-# steps on stages/kernel-lts/lock.x86_64 after a refresh recorded it.
+# steps on stages/kernel-stable/lock.x86_64 after a refresh recorded it.
 #
 #   kernel-lock.sh hold OLD NEW
 #       OLD: the lock before the refresh (may be missing: nothing to hold), NEW: the lock
@@ -24,7 +24,7 @@
 #       pin differs (its URL and checksum need a hand); only warns when the APKBUILD
 #       can't be read. DOCKERFILE defaults to ./Dockerfile.
 #
-# The packages: KERNEL_PACKAGE (linux-lts) and those whose names match FIRMWARE (every
+# The packages: KERNEL_PACKAGE (linux-stable) and those whose names match FIRMWARE (every
 # linux-firmware-*, amd-ucode, intel-ucode; dependencies such as linux-firmware-dell
 # included). intel-ucode has a version of its own (Intel's release date), not the tag's.
 # Environment for tests: LINUX_FIRMWARE_GIT (default the Dockerfile's), APKBUILD_URL
@@ -32,7 +32,7 @@
 set -eu
 die() { echo "kernel-lock.sh: $*" >&2; exit 1; }
 warn() { echo "kernel-lock.sh: warning: $*" >&2; }
-KERNEL_PACKAGE=linux-lts
+KERNEL_PACKAGE=linux-stable
 FIRMWARE='^(linux-firmware-.*|amd-ucode|intel-ucode)$'
 ver() { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -n 1; }
 

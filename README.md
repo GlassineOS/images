@@ -27,7 +27,7 @@ keeps a lock for each (below).
 | `desktop` | the desktop on any display, whatever its panel or device ([specs/005](specs/005-desktop-on-pcs/spec.md)): the compositor (`sway-glassine`), the keyboard (`wvkbd-glassine`, handwriting and its samples app), the shell, Home screen, settings and first-run setup (`glassine-shell`, `glassine-home`), the terminal, the person's calendars and contacts (`glassine-pim`; `/etc/goa.conf` keeps GNOME Online Accounts, which Evolution Data Server brings when an app installs it, from adding calendar or contact accounts: GlassineOS/pim's account service is the only one), and the session service `glassine-session`, enabled at boot. Which display the session draws on is the device's stage's to say, in `/etc/glassine/display.conf` (`kind=epd` or `kind=drm`; GlassineOS/shell spec 016); without it the session is the e-ink session. The per-output settings of a device go in `/etc/glassine/sway.d/*.conf`, which both sway configurations include |
 | `eink` | any e-ink device, on `desktop`: the panel daemons (`glassine-epdd`, `glassine-epdd-desktop`, which the session starts), the keyboard's English suggestions (`glassine-predict-model-en`, until `glassine-predict-judge`, which it needs, builds for x86-64 again), and compressed swap with background-app parking (enabled at boot) |
 | `device-onyx-noteair` | the Onyx Boox Note Air's packages and system configuration, and its `targets/onyx-noteair/board.conf` as `/etc/glassine-bootimg/board.conf` (the board keys the booted system reads) |
-| `device-uefi-pc` | a generic x86-64 PC that boots by UEFI, on `desktop` (no e-ink; `/etc/glassine/display.conf` says `kind=drm`, so the session starts no panel daemon): the EFI system partition's tools (`dosfstools`), the firmware's boot entries (`efibootmgr`), the power button (busybox's `acpid`, enabled at boot), glassine-deploy's `deploy.conf` and `targets/uefi-pc/board.conf` as `/etc/glassine-bootimg/board.conf`, both naming the installer's partitions (`glassine-system`, `glassine-userdata`); the `deploy.conf`'s `KEEP_UPDATES` is derived at the build from the installer's `devices/uefi-pc.toml` (`[data_partition] keep_updates`, `scripts/keep-updates.sh`; `installer-src`, below). Its kernel is `kernel-lts` (below), which also carries the firmware: the base has none |
+| `device-uefi-pc` | a generic x86-64 PC that boots by UEFI, on `desktop` (no e-ink; `/etc/glassine/display.conf` says `kind=drm`, so the session starts no panel daemon): the EFI system partition's tools (`dosfstools`), the firmware's boot entries (`efibootmgr`), the power button (busybox's `acpid`, enabled at boot), glassine-deploy's `deploy.conf` and `targets/uefi-pc/board.conf` as `/etc/glassine-bootimg/board.conf`, both naming the installer's partitions (`glassine-system`, `glassine-userdata`); the `deploy.conf`'s `KEEP_UPDATES` is derived at the build from the installer's `devices/uefi-pc.toml` (`[data_partition] keep_updates`, `scripts/keep-updates.sh`; `installer-src`, below). Its kernel is `kernel-stable` (below), which also carries the firmware: the base has none |
 | `device-example` | a made-up device for testing: CI checks that it builds on the generic stages unchanged. Never shipped |
 | `installer-src` | (a source, not in the tree) GlassineOS/installer at the commit pinned in the Dockerfile (`INSTALLER_COMMIT`): the device descriptions, read by `device-uefi-pc` for its `KEEP_UPDATES`; the same commit as `scripts/test-pc-release-qemu.installer` (the installer CI installs the PC release with), moved together |
 | `finish` | removes build leftovers: the machine ID, apk's log |
@@ -46,7 +46,7 @@ A stage lives in `stages/<stage>/`:
 |---|---|
 | `packages` | plain package names, one per line |
 | `lock` | the whole installed set after this stage on arm64, as `name=version` |
-| `lock.x86_64` | the same on x86-64, for a stage built there (`alpine`, `glassine-common`, `desktop`, `device-uefi-pc`, `initramfs`, `kernel-lts`) |
+| `lock.x86_64` | the same on x86-64, for a stage built there (`alpine`, `glassine-common`, `desktop`, `device-uefi-pc`, `initramfs`, `kernel-stable`) |
 | `rootfs/` | files copied over the tree (any stage). None may belong to a package |
 | `expect` | a device stage's values its finished tree must hold, `FILE KEY=VALUE` per line (the file read as its programs read it); the validation stage checks them. The Note Air's: the partitions and the userdata reserve in `/etc/glassine/deploy.conf` |
 
@@ -102,15 +102,15 @@ back to the workflow's own token, whose push and pull request start no checks; i
 starts `build`, `boot-qemu` and `safety` on the branch itself (their results show on the
 commit and in Actions; closing and reopening the pull request puts them in its checks).
 
-**A distribution's kernel moves its firmware with it.** The x86-64 kernel (`kernel-lts`)
-is Alpine's `linux-lts` package, and its release (`uname -r`) names only that package's
+**A distribution's kernel moves its firmware with it.** The x86-64 kernel (`kernel-stable`)
+is Alpine's `linux-stable` package, and its release (`uname -r`) names only that package's
 version, not the firmware and microcode packages that go in its tree. So a tree would
 change under one release if they moved alone, which GlassineOS/boot's
 `docs/kernel-artifacts.md` ("A distribution's kernel") forbids. `scripts/lock.sh --arch
 x86_64` therefore keeps every `linux-firmware-*`, `amd-ucode` and `intel-ucode` line of
-`stages/kernel-lts/lock.x86_64` at its locked version unless `linux-lts` moves in the same
+`stages/kernel-stable/lock.x86_64` at its locked version unless `linux-stable` moves in the same
 refresh (a new package revision counts: the release carries it); the other packages move
-as usual (`scripts/kernel-lock.sh hold`). When `linux-lts` moves, they all move, and
+as usual (`scripts/kernel-lock.sh hold`). When `linux-stable` moves, they all move, and
 `LINUX_FIRMWARE_TAG` and `LINUX_FIRMWARE_TAG_COMMIT` in the `Dockerfile` follow them:
 Alpine's `linux-firmware` version is upstream's tag plus Alpine's revision
 (`20260519-r0` is tag `20260519`), and the commit is the tag's, read from upstream
@@ -127,7 +127,7 @@ kernel is therefore published to the registry like the arm64 kernels (target
 `uefi-pc`, docs/registry.md): its key holds `lock.x86_64`, so while that lock is
 unchanged every build pulls the published export and asks Alpine for nothing. Only a
 build of that export from scratch (`--no-registry`, `registry reproduce --all`) fails on
-a dropped held version; a refresh that moves `linux-lts` gives a new key, and then every
+a dropped held version; a refresh that moves `linux-stable` gives a new key, and then every
 locked version is offered. While anything is held, the `lock-refresh` workflow keeps
 one issue open ("Locks: firmware held for the x86-64 kernel") with the held packages and
 the security fixes their newer versions would bring, and closes it once nothing is held.
@@ -305,12 +305,12 @@ hand it can also run the reproducibility check.
 ## The x86-64 kernel
 
     scripts/registry exports uefi-pc out          # pulled when its key is published, else built
-    docker buildx build --platform linux/amd64 --build-arg KERNEL=lts --target kernel-export -o type=local,dest=out .
+    docker buildx build --platform linux/amd64 --build-arg KERNEL=stable --target kernel-export -o type=local,dest=out .
 
-`kernel-lts` installs Alpine's `linux-lts` as a package, at the version its
+`kernel-stable` installs Alpine's `linux-stable` as a package, at the version its
 `lock.x86_64` names, with the `linux-firmware` subpackages for common PC hardware (GPUs
 of AMD and Intel, Wi-Fi and Bluetooth of Intel, Qualcomm Atheros, Realtek, Broadcom,
-Cypress and MediaTek, Realtek's Ethernet; `stages/kernel-lts/packages` lists them) and
+Cypress and MediaTek, Realtek's Ethernet; `stages/kernel-stable/packages` lists them) and
 the CPU microcode (`linux-firmware-amd-ucode`, `amd-ucode`, `intel-ucode`). Decision
 0016: firmware published for redistribution, as locked distribution packages, never
 committed files. `scripts/kernel-package.sh` lays it out as kernel-export's
@@ -333,11 +333,11 @@ stub), `firmware/`, `microcode/` and `kernel.manifest`.
   loader's job).
 - NVIDIA's firmware (nouveau) isn't included yet.
 
-Unlike a kernel compiled here, the release is the package's own (`6.18.63-0-lts`),
+Unlike a kernel compiled here, the release is the package's own (`7.1.5-0-stable`),
 `source=` names the package and its version, there is no builder, layout or
 configuration hash, and `scripts/kernel-check` (an arm64 compile's checks) doesn't
 apply. The release doesn't name the firmware, so the firmware and microcode packages
-move only together with `linux-lts` (the lock refresh holds them otherwise; "Locks"
+move only together with `linux-stable` (the lock refresh holds them otherwise; "Locks"
 above), and a tree never changes under one release.
 
 **One release, one tree.** `scripts/kernel-release-check KERNEL_DIR` compares the
@@ -360,7 +360,7 @@ boots the PC's base, this kernel and the initramfs built for x86-64 in
 lifecycle and the same `QTEST DONE` as the arm64 test, and checks that every boot
 started under UEFI and loaded all of its boot modules. The kernel set's initramfs is the
 release's initramfs, a board archive (the harness's partition names) and the kernel's
-boot-modules archive (boot's `build-boot-modules.sh`: `linux-lts` builds its disk and
+boot-modules archive (boot's `build-boot-modules.sh`: `linux-stable` builds its disk and
 file system drivers as modules). No stage here assembles a PC's kernel set, so the test
 does; on a PC that is the loader's and the installer's (GlassineOS/boot spec 010). Its
 header says what else differs from a real PC.
