@@ -359,10 +359,10 @@ drive made from it and tested (`scripts/installer-drive`,
 
 | | |
 |---|---|
-| tag | `uefi-pc-<base-id>` (the `base` role's `base`), at the tested commit |
+| tag | `uefi-pc-<base-id>-<parts>`, at the tested commit: the `base` role's `base`, and the first 12 hex digits of the sha256 over the sorted `role sha256` lines of every other role (the base role's own sha256 is left out: it is a btrfs pool image, a fresh `mkfs.btrfs` UUID per build, so one base id has many such images) |
 | kind | prerelease (GlassineOS is unreviewed) |
 | `release.json` | the folder's, with one more top-level key, `installer_drive` (below): read it to see the roles' sizes and the drive before downloading |
-| `uefi-pc-release.tar.zst` | the whole folder under one directory `uefi-pc-<base-id>/` (tar: names sorted, owner 0:0, time 0; zstd); its `release.json` is the folder's own, without `installer_drive` |
+| `uefi-pc-release.tar.zst` | the whole folder under one directory `<tag>/` (tar: names sorted, owner 0:0, time 0; zstd); its `release.json` is the folder's own, without `installer_drive` |
 | `glassine-drive-<base-id>.img.xz` | the installer drive's disk image, packed with xz (image writers read it as it is) |
 | `SHA256SUMS` | sha256 of the three |
 
@@ -387,13 +387,15 @@ key (it reads only the keys it knows). A release published before the drive was,
 that was already published with the same bytes, has no `installer_drive`: a page takes the
 newest release that has the key.
 
-The URL of each is `https://github.com/GlassineOS/images/releases/download/uefi-pc-<base-id>/<name>`.
+The URL of each is `https://github.com/GlassineOS/images/releases/download/<tag>/<name>`.
 After unpacking, `release.json`'s per-role sha256 check every file (docs: "Releases").
 
-- **One tag, one set of bytes.** A tag that is published already is left alone when its
-  `release.json` names the same sha256 for every role; when they differ (the same base
-  with another kernel, initramfs or loader on the same day), the job fails rather than
-  replace it. A trial is never published.
+- **One tag, one set of bytes.** The tag names every part, so the same base with another
+  kernel, initramfs, board, loader, splash or recovery is another release with another
+  tag. A tag that is published already is left alone when its `release.json` names the
+  same sha256 for every role but `base` (a rebuild of one base id, whose pool image
+  differs in bytes only); when they differ under one tag, the job fails rather than
+  replace it. A trial is never published. Test: `scripts/test-pc-release-publish.sh`.
 - **Whole or not at all.** The release is made as a draft and published only once every
   asset is up; a draft a cancelled run left is deleted first.
 - **Size.** GitHub's limit is 2 GiB per asset; the job fails on a larger archive or

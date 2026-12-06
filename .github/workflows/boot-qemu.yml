@@ -14,7 +14,7 @@
 # through the firmware's entry and the loader into the first deployment
 # (scripts/test-pc-release-qemu.sh). On main the folder is kept as the run's artifact
 # uefi-pc-release, which the pc-release-publish job publishes as the GitHub Release
-# uefi-pc-<base-id> (scripts/pc-release-publish; the newest 3 kept). The same job makes
+# uefi-pc-<base-id>-<parts> (scripts/pc-release-publish; the newest 3 kept). The same job makes
 # the installer drive from that folder (scripts/installer-drive, specs/004) and tests it
 # (scripts/test-installer-drive-qemu.sh: the drive's session installs on a blank virtual
 # PC, which then starts from that disk alone); the drive is published with the release.
@@ -169,7 +169,7 @@ jobs:
             .out/test-installer-drive-qemu/*.log
             .out/installer-drive/*.log
           if-no-files-found: ignore
-  # The tested folder as a GitHub Release uefi-pc-<base-id> (scripts/pc-release-publish,
+  # The tested folder as a GitHub Release uefi-pc-<base-id>-<parts> (scripts/pc-release-publish,
   # docs/artifacts.md "Published PC releases"): the only job with write access.
   pc-release-publish:
     needs: pc-release

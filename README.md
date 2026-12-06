@@ -226,16 +226,16 @@ firmware's boot entry through the loader and the installed kernel set, through t
 start into the first deployment, accepted on its second start.
 
 **Published PC releases.** On `main`, the folder that passed that test is published as
-the GitHub Release `uefi-pc-<base-id>` of this repository (prerelease; boot-qemu's
+the GitHub Release `uefi-pc-<base-id>-<parts>` of this repository (<parts>: 12 hex digits of a digest over the release's other roles, so another kernel on the same base is another release) (prerelease; boot-qemu's
 `pc-release-publish` job, `scripts/pc-release-publish`). Its assets, under fixed names:
 
-    https://github.com/GlassineOS/images/releases/download/uefi-pc-<base-id>/release.json
-    https://github.com/GlassineOS/images/releases/download/uefi-pc-<base-id>/uefi-pc-release.tar.zst
-    https://github.com/GlassineOS/images/releases/download/uefi-pc-<base-id>/SHA256SUMS
+    https://github.com/GlassineOS/images/releases/download/<tag>/release.json
+    https://github.com/GlassineOS/images/releases/download/<tag>/uefi-pc-release.tar.zst
+    https://github.com/GlassineOS/images/releases/download/<tag>/SHA256SUMS
 
 `release.json` is the folder's own; the archive holds the whole folder as
-`uefi-pc-<base-id>/` (`zstd -dc uefi-pc-release.tar.zst | tar -x`, then
-`glassine-install install --pc --release-dir uefi-pc-<base-id>`). The newest three are
+`<tag>/` (`zstd -dc uefi-pc-release.tar.zst | tar -x`, then
+`glassine-install install --pc --release-dir <tag>`). The newest three are
 kept; to find them, list the releases whose tag starts with `uefi-pc-`
 (`gh release list -R GlassineOS/images`, or the REST API's `releases`). Details:
 `docs/artifacts.md`, "Published PC releases".

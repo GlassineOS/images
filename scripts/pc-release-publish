@@ -8,17 +8,24 @@
 #
 #   scripts/pc-release-publish RELEASE_DIR [--drive DIR] [--keep N] [--repo OWNER/NAME] [--dry-run]
 #
-# - Tag uefi-pc-<base-id>, at GITHUB_SHA (or this checkout's HEAD). Assets: release.json
+# - Tag uefi-pc-<base-id>-<parts>, at GITHUB_SHA (or this checkout's HEAD). Assets: release.json
 #   (the folder's), uefi-pc-release.tar.zst (the whole folder under one directory
-#   uefi-pc-<base-id>/) and SHA256SUMS of the assets.
+#   <tag>/) and SHA256SUMS of the assets.
 # - With --drive DIR (the installer drive made from this folder and tested,
 #   specs/004-installer-drive FR-010): DIR holds one glassine-drive-*.img.xz and the
 #   SHA256SUMS that names its raw image. The image is checked against that sum, published
 #   under its own name (glassine-drive-<base-id>.img.xz), and the published
 #   release.json gets the top-level key installer_drive (file, size, sha256 of the
 #   asset; image_size, image_sha256; compression). The folder's own release.json, in the archive, stays as it is.
-# - A release of that tag that exists already: its release.json's per-role sha256 must be
-#   the folder's (then nothing is done), else it fails: one tag, one set of bytes.
+#   <parts> = the first 12 hex digits of the sha256 over the sorted "role sha256" lines of
+#   every role except base. The base id names the base's tree, not the bytes of the base
+#   role: that is a btrfs pool image (a fresh mkfs.btrfs UUID on every build) holding the
+#   kernel's modules and boot files too, so its sha256 differs between builds of one tree
+#   and must not decide the tag. Another kernel, initramfs, board, loader, splash or
+#   recovery on the same base is another release and gets another tag.
+# - A release of that tag that exists already: its release.json's per-role sha256 (base
+#   left out, as for the tag) must be the folder's (then nothing is done), else it fails:
+#   one tag, one set of bytes.
 # - Made as a draft, published once every asset is up; a draft left by a cancelled run is
 #   deleted first. A prerelease: GlassineOS is unreviewed.
 # - Then only the newest N (default 3) published uefi-pc-* releases are kept; older ones
@@ -44,9 +51,11 @@ W=$(mktemp -d "${RUNNER_TEMP:-/tmp}/pc-release-publish.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 
 # what the folder is: target, build, base, the roles' sums
+# (the base role is left out: its bytes are not reproducible, see above)
 roles() { python3 -I -c 'import json,sys
 d=json.load(open(sys.argv[1]))
-for r,a in sorted(d["artifacts"].items()): print(r, a["sha256"])' "$1"; }
+for r,a in sorted(d["artifacts"].items()):
+    if r != "base": print(r, a["sha256"])' "$1"; }
 eval "$(python3 -I -c 'import json,sys,shlex
 d=json.load(open(sys.argv[1])); a=d["artifacts"]
 assert d.get("target")=="uefi-pc", "not a uefi-pc release"
@@ -55,8 +64,9 @@ for k,v in (("BASE",a["base"]["base"]),("BUILD",d.get("build","")),("KREL",a["ke
             ("LOADER",a.get("boot-loader",{}).get("url",""))):
     print(f"{k}={shlex.quote(str(v))}")' "$REL/release.json")" || die "release.json unreadable"
 case $TRIAL in False|false|no|'') ;; *) die "a trial (trial=$TRIAL) is never published" ;; esac
-TAG=uefi-pc-$BASE
 roles "$REL/release.json" > "$W/roles"
+PARTS=$(sha256sum < "$W/roles" | cut -c1-12)
+TAG=uefi-pc-$BASE-$PARTS
 echo "pc-release-publish: $TAG (build $BUILD, kernel $KREL, at $SHA)"
 
 # an existing release of the tag
@@ -69,7 +79,7 @@ if [ "$state" = false ]; then
 		exit 0
 	fi
 	diff "$W/old-roles" "$W/roles" >&2 || :
-	die "$TAG is published with other bytes (same base, other parts); a tag is never re-used"
+	die "$TAG is published with other bytes (its parts' sha256 changed under the tag); a tag is never re-used"
 elif [ "$state" = true ]; then
 	echo "pc-release-publish: deleting the draft $TAG a cancelled run left"
 	[ -n "$DRY" ] || gh release delete "$TAG" -R "$REPO" --yes
@@ -107,7 +117,7 @@ size=$(stat -c %s "$W/a/uefi-pc-release.tar.zst")
 cat > "$W/notes.md" <<EOF
 A GlassineOS release for generic x86-64 UEFI PCs, made by this repository's boot-qemu workflow (pc-release job) at $SHA from build $BUILD.
 
-- base \`$BASE\`, kernel \`$KREL\`
+- base \`$BASE\`, kernel \`$KREL\`, parts \`$PARTS\` (the tag \`$TAG\` = the base id and a digest of every other role's sha256)
 - boot loader: $LOADER
 - not supplied: ${MISSING:-nothing}
 
@@ -128,7 +138,7 @@ if [ -n "$DRY" ]; then
 	cat "$W/notes.md"
 	exit 0
 fi
-gh release create "$TAG" -R "$REPO" --draft --prerelease --target "$SHA" --title "GlassineOS PC $BASE" \
+gh release create "$TAG" -R "$REPO" --draft --prerelease --target "$SHA" --title "GlassineOS PC $BASE, kernel $KREL ($PARTS)" \
 	--notes-file "$W/notes.md" "$W"/a/*
 gh release edit "$TAG" -R "$REPO" --draft=false
 echo "pc-release-publish: published https://github.com/$REPO/releases/tag/$TAG"
