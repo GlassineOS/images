@@ -96,15 +96,23 @@ def ppm_png(ppm, png):
     return w, h, other
 
 
-def shot(T, sock, cw, name, why):
+def shot(T, sock, cw, name, why, tries=20):
     """A screenshot of the virtual display: saved as NAME.png in the work folder, which must not
-    be blank (at least 1 % of its pixels other than the commonest colour)."""
+    be blank (at least 1 % of its pixels other than the commonest colour). The display lags
+    behind the page (the session paints in software; under emulation it takes seconds): a blank
+    one is taken again every 3 s, up to `tries` times."""
     ppm = cw / f'{name}.ppm'
-    try:
-        qmp_shot(sock, ppm)
-        w, h, other = ppm_png(ppm, cw / f'{name}.png')
-    except Exception as e:  # the display, the socket: a failed shot is a failed check
-        return T.res(False, f'screenshot {name} ({why}): {e}')
+    w = h = 0
+    other = 0.0
+    for i in range(tries):
+        try:
+            qmp_shot(sock, ppm)
+            w, h, other = ppm_png(ppm, cw / f'{name}.png')
+        except Exception as e:  # the display, the socket: a failed shot is a failed check
+            return T.res(False, f'screenshot {name} ({why}): {e}')
+        if w >= 640 and h >= 480 and other >= 0.01:
+            break
+        time.sleep(3)
     return T.res(w >= 640 and h >= 480 and other >= 0.01, f'screenshot {name}.png ({why}): {w}x{h}, {other * 100:.1f} % of the pixels are not the background')
 
 
