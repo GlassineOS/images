@@ -496,7 +496,7 @@ the greeting, a plan, `glassine-drive install`), answering the confirmation itse
 whose serial begins with `glassine-ci-`, and no drive as made carries them. The disk then
 starts alone through its firmware entry, the first start and the first deployment's
 accept, the deployment's `/etc` holds the German keymap and `LANG=de_DE.UTF-8`, and the
-settings record is gone from the boot partition. On `main`, the tested drive is published with its PC release as
+settings record is gone from the boot partition; a third start (a marker script in the deployment's upper layer) sees the installed system's first-run setup running, still asking for the language and the keyboard layout with the drive's two answers selected (`glassine-setup --prefill`, GlassineOS/shell spec 018), and keeps the Keyboard step as the real system draws it (`installed-setup-keyboard.png`). On `main`, the tested drive is published with its PC release as
 `glassine-drive-<base-id>.img.xz`, named in the published `release.json` under `installer_drive`
 (docs/artifacts.md, "Published PC releases").
 
