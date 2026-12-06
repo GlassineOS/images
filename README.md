@@ -445,11 +445,26 @@ the commit in `scripts/test-pc-release-qemu.installer` (`scripts/installer-build
 The session's `initrd` is the release's microcode, initramfs and boot modules, then the
 drive's start archive (`drive/init`, plus `loop.ko` from the pool's modules and the
 session's files in `drive/`). It mounts the data partition and the pool image read-only,
-makes the root an overlay of the base with its upper layer in memory, takes every
-`glassine-*` service but `glassine-font-cache` out of the runlevels and logs the first
-console in, which asks for the language and the keyboard layout (the console takes the
-layout at once, from the base's `kbd-bkeymaps`) before it greets the person; the greeting
-says the drive is a developer preview. Its command line names no system partition or
+makes the root an overlay of the live layer (`live/layer/` on the data partition: the
+installer window and what it needs from Alpine 3.24 and the GlassineOS repository, packages
+locked in `drive/live-lock.x86_64`, built at the drive's build on the release's own base and
+never part of the release) over the base, with every change in memory, and takes every
+`glassine-*` service but `glassine-font-cache` out of the runlevels. The first console
+(`drive/session-shell`) asks for the language and the keyboard layout (the console takes the
+layout at once), then `glassine-drive live` makes the temporary account `live` (in memory,
+no password), writes its keyboard layout and `LANG`, the marker `/run/glassine/no-setup`
+(GlassineOS/shell spec 017: no first-run setup), the helper's configuration
+(`/etc/glassine-installer/helper.conf`) and a doas rule for the one helper, and starts the
+real desktop (`glassine-session`: sway-glassine and glassine-shell) for that account. Its
+first window is the installer's window (`glassine-install-window` from the package
+`glassine-installer-window`, GlassineOS/installer spec 006), fullscreen, showing the
+installer's screens from `installer/site/` on the data partition (built from the pinned
+installer commit with its toolchain image: `scripts/installer-build.sh`); it is also an app
+of the desktop. The window installs through `glassine-install-helper` (root), which runs
+`glassine-install install --pc --events` as a process of its own, so the install outlives
+the window, and mounts the data partition read-write for the run only. The second console
+(`drive/session-shell2`) has the greeting (a developer preview) and `glassine-drive`. Its
+command line names no system partition or
 userdata (the nil identity), so no boot tool in the session finds one. In the session,
 `glassine-drive inspect`, `plan` and `install` run the installer's commands; `plan` and
 `install` add `--developer` (the installer's PC steps are untried on real PCs) and the
@@ -461,17 +476,24 @@ settings record; the PC's base applies them once per system at start (the
 `glassine-settings` service of `stages/device-uefi-pc`: `/etc/conf.d/loadkmap`,
 `/etc/profile.d/glassine-locale.sh`) and, in the deployment's boot, removes the record
 from the boot partition. The installer refuses the drive as a target: it runs from the drive's data
-partition, so its inspection names that disk.
+partition, so its inspection names that disk. `LIVE_EXTRA_REPO=DIR scripts/installer-drive` adds an
+apk repository folder for a package not published yet (development).
 
-`scripts/test-installer-drive-qemu.sh (--drive IMAGE | RELEASE_DIR)` (CI: boot-qemu's
-`pc-release` job, after the release test) starts the drive as a USB stick on a virtual PC
-(QEMU q35, OVMF) with a blank NVMe disk. **The test hook**, for this test only: it writes
-`glassine.drive.test=install:<serial>` and `glassine.drive.test.settings=de,de` (and the
-serial console) into the session's `set.rec` on its copy of the drive; the session then
-skips the questions, sets German and the German layout, checks that the installer runs
-from the drive and refuses a plan onto it, installs on the disk with that serial,
-answering the confirmation itself, and powers off. It acts only on a disk
-whose serial begins with `glassine-ci-`, and no drive as made carries it. The disk then
+`scripts/test-installer-drive-qemu.sh [--mode window|window-kill|install] (--drive IMAGE | RELEASE_DIR)`
+(CI: boot-qemu's `pc-release` job, after the release test; `window`, `window-kill` and `window-cut`) starts the
+drive as a USB stick on a virtual PC (QEMU q35, OVMF, a virtual display) with a blank NVMe disk.
+**The test hooks**, for this test only: it writes `glassine.drive.test=window:<serial>` (or
+`install:<serial>`, the console hook) and `glassine.drive.test.settings=de,de` (and the
+serial console) into the session's `set.rec` on its copy of the drive; with `window` the
+session skips the questions, sets German and the German layout, starts the live desktop,
+has the window's controls pressed by their ids (`window/automation.js` of the installer,
+`drive/steps-install.json`) up to the install on the disk with that serial, and powers off when
+the install ended; the test takes screenshots of the virtual display (`.out/test-installer-drive-qemu/shots/`,
+CI artifact `installer-drive-shots`). With `window-kill` the window is killed while the
+install writes; with `window-cut` the machine is cut while it writes, the drive starts again
+(`glassine.drive.test.resume=1`) and the window's Resume is pressed. The `install` hook does the console checks (the second console's shell,
+the greeting, a plan, `glassine-drive install`), answering the confirmation itself. They act only on a disk
+whose serial begins with `glassine-ci-`, and no drive as made carries them. The disk then
 starts alone through its firmware entry, the first start and the first deployment's
 accept, the deployment's `/etc` holds the German keymap and `LANG=de_DE.UTF-8`, and the
 settings record is gone from the boot partition. On `main`, the tested drive is published with its PC release as

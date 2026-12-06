@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The installer drive's window start (specs/004-installer-drive FR-007a): the session's first
+# window, started by the desktop session's sway (the live user's sway.d). The test's steps,
+# when the test hook made them, are pressed in the screens; the window's output is kept in
+# /tmp/glassine-window.log (the test hook reads it).
+S=/run/glassine-drive/test/steps.json
+if [ -r "$S" ]; then
+	exec /usr/bin/glassine-install-window --steps "$S" > /tmp/glassine-window.log 2>&1
+fi
+exec /usr/bin/glassine-install-window

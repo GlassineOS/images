@@ -46,13 +46,18 @@ mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 I=$(sed -n 's/^installer-build: checkout \([^ ]*\) .*/\1/p' "$W/installer-build.out")
 C=$(sed -n 's/^installer-build: checkout [^ ]* //p' "$W/installer-build.out")
 [ -f "$I/devices/uefi-pc.toml" ] || die "$I: no devices/uefi-pc.toml"
+[ -f "$I/target/web-site/index.html" ] || die "$I: no target/web-site (the installer's screens)"
 
-docker run --rm --privileged -e "OWNER=$(id -u):$(id -g)" \
+# LIVE_EXTRA_REPO=DIR: an apk repository folder for a package not published yet (development)
+XR='' XA=''
+if [ -n "${LIVE_EXTRA_REPO:-}" ]; then XR="-v $(cd "$LIVE_EXTRA_REPO" && pwd):/x:ro"; XA='--extra-repo /x'; fi
+# shellcheck disable=SC2086  # XR, XA: an option and its value, or nothing
+docker run --rm --privileged -e "OWNER=$(id -u):$(id -g)" $XR \
 	-v "$REL":/r:ro -v "$I":/i:ro -v "$P/drive":/d:ro -v "$P/scripts":/s:ro -v "$OUT":/o "$ALPINE" sh -c '
 apk add -q --no-progress python3 coreutils sgdisk dosfstools mtools e2fsprogs btrfs-progs zstd xz >/dev/null || exit 1
 rc=0
 python3 /s/installer-drive.py --release /r --installer /i/target/release/glassine-install \
-	--description /i/devices/uefi-pc.toml --commit '"$C"' --name '"$(basename "$REL")"' --drive /d --out /o || rc=$?
+	--description /i/devices/uefi-pc.toml --site /i/target/web-site --live-lock /d/live-lock.x86_64 '"$XA"' --commit '"$C"' --name '"$(basename "$REL")"' --drive /d --out /o || rc=$?
 chown -R "$OWNER" /o
 exit $rc' 2>&1 | tee "$W/drive.log"
 img=$(sed -n 's|^installer-drive: image /o/|'"$OUT"'/|p' "$W/drive.log")

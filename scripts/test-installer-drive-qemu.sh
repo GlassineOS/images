@@ -6,7 +6,7 @@
 # starts alone through the first start into the first deployment
 # (scripts/test-installer-drive-qemu.py has the steps and what each checks).
 #
-#   scripts/test-installer-drive-qemu.sh (--drive IMAGE | RELEASE_DIR)
+#   scripts/test-installer-drive-qemu.sh [--mode window|window-kill|window-cut|install] (--drive IMAGE | RELEASE_DIR)
 #   exit 0 = every QTEST check passed
 #
 # With RELEASE_DIR, scripts/installer-drive makes the drive first (in the test's work
@@ -24,14 +24,16 @@ P=$(cd "$(dirname "$0")/.." && pwd)
 O=$P/.out/test-installer-drive-qemu
 ALPINE=$(sed -n 's/^ARG ALPINE=//p' "$P/Dockerfile" | head -n 1)
 die() { echo "test-installer-drive-qemu: $*" >&2; exit 1; }
-DRIVE=''
+DRIVE='' MODE=window
+if [ "${1:-}" = --mode ]; then MODE=${2:-}; shift 2; fi
+case $MODE in window | window-kill | window-cut | install) ;; *) die "--mode: window, window-kill, window-cut or install" ;; esac
 case "${1:-}" in
 --drive) DRIVE=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
 -* | '') sed -n 's/^#   //p' "$0" >&2; exit 2 ;;
 *) REL=$1 ;;
 esac
 mkdir -p "$O"
-rm -rf "$O/work" "$O"/*.log
+rm -rf "$O/work" "$O"/*.log "$O/shots/$MODE"
 cleanup() { docker run --rm -v "$O":/o "$ALPINE" sh -c 'rm -rf /o/work /o/drive' >/dev/null 2>&1 || :; }
 trap cleanup EXIT
 
@@ -54,10 +56,11 @@ docker run --rm --privileged $KVM -e PYTHONDONTWRITEBYTECODE=1 \
 	-v "$I":/i:ro -v "$DRIVE":/drive.img:ro -v "$P/scripts":/s:ro -v "$O":/o "$ALPINE" sh -c '
 apk add -q --no-progress python3 qemu-system-x86_64 ovmf sgdisk dosfstools mtools \
 	btrfs-progs e2fsprogs e2fsprogs-extra util-linux coreutils >/dev/null || exit 1
-python3 /s/test-installer-drive-qemu.py --installer /i --drive /drive.img --work /o/work
+python3 /s/test-installer-drive-qemu.py --installer /i --drive /drive.img --work /o/work --mode '"$MODE"'
 ' 2>&1 | tee "$O/qemu.log" || :
 grep -q '^test-installer-drive-qemu: 0 failed' "$O/qemu.log" || rc=1
 cp "$O"/work/*.log "$O/" 2>/dev/null || :
+mkdir -p "$O/shots/$MODE"; cp "$O"/work/*.png "$O/shots/$MODE/" 2>/dev/null || :
 pass=$(grep -c '^QTEST ok' "$O/qemu.log" || :)
 echo "test-installer-drive-qemu: $pass ok$( [ $rc = 0 ] || echo ', FAILED')"
 [ $rc = 0 ]

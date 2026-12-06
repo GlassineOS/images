@@ -32,6 +32,14 @@ RUST=$(sed -n 's/^FROM \(rust:[^ ]*\).*/\1/p' "$I/Dockerfile" | head -n 1)
 docker run --rm -e CARGO_HOME=/w/.cargo-home -e "OWNER=$(id -u):$(id -g)" -v "$I":/w -w /w "$RUST" sh -c \
 	'apk add -q musl-dev; rc=0; cargo build -q --release -p glassine-install || rc=$?; chown -R "$OWNER" target .cargo-home; exit $rc' \
 	> "$O/installer-build.log" 2>&1 || { tail -30 "$O/installer-build.log" >&2; die "the installer's build failed"; }
+# the screens the window shows (target/web-site: the pages and the core as wasm), built with the
+# installer's own toolchain image (its wasm-bindgen is the version the pages were made with)
+CI_IMG=glassine-installer-ci:$(git -C "$I" rev-parse --short=12 HEAD:Dockerfile 2>/dev/null || echo local)
+docker build -q -t "$CI_IMG" "$I" >> "$O/installer-build.log" 2>&1 || { tail -30 "$O/installer-build.log" >&2; die "the installer's toolchain image failed"; }
+docker run --rm -e CARGO_HOME=/w/.cargo-home -e "OWNER=$(id -u):$(id -g)" -v "$I":/w -w /w "$CI_IMG" sh -c \
+	'rc=0; make web-pkg web-site || rc=$?; chown -R "$OWNER" target .cargo-home web/pkg 2>/dev/null; exit $rc' \
+	>> "$O/installer-build.log" 2>&1 || { tail -30 "$O/installer-build.log" >&2; die "the installer's screens failed to build"; }
+[ -f "$I/target/web-site/index.html" ] || die "no $I/target/web-site"
 B=$I/target/release/glassine-install
 [ -x "$B" ] || die "no $B"
 echo "installer-build: checkout $I $(git -C "$I" rev-parse HEAD)"
