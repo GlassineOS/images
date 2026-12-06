@@ -8,8 +8,9 @@
 (the layout, the recovery image, a kernel set's `initrd` and `set.rec`) and
 [docs/boot.md](https://github.com/GlassineOS/boot/blob/main/docs/boot.md) (the boot-modules
 archive) at the release's boot commit; GlassineOS/loader (the release's `boot-loader`);
-GlassineOS/installer `glassine-install` and `devices/uefi-pc.toml` at the pinned
-`INSTALLER_COMMIT` · **Interface owned:** the drive image and its entry in a published
+GlassineOS/installer `glassine-install`, the installer window (installer spec 006) and
+`devices/uefi-pc.toml` at the pinned `INSTALLER_COMMIT`; GlassineOS/shell (the desktop
+session and its switch for the first-run setup) · **Interface owned:** the drive image and its entry in a published
 PC release (below) · **Decisions:**
 [0014](https://docs.glassine.org/decisions/0014-installation-and-provisioning/),
 [0015](https://docs.glassine.org/decisions/0015-installer-stack/)
@@ -34,9 +35,13 @@ a real PC. The installer refuses such untried steps to people unless a developer
 them; the drive is made for developers trying it, so its install asks for them itself and
 says so on its first screen.
 
-The session is a release's base, read-only, with every change kept in memory: nothing it
-does while it runs changes the system the drive carries. The installer in it is the
-command line of GlassineOS/installer; a graphical front end is not part of the drive yet.
+The session is the real GlassineOS desktop: the release's base, read-only, with every
+change kept in memory, started as it is on an installed PC (the same compositor, shell and
+Home screen, spec 005) for a temporary live user. The installer's screens open in a window
+on top of it (installer spec 006); the person can try the desktop and install from the
+same session. The programs only the live session needs (the installer window and what it
+draws with) are not part of the release: the drive carries them as a layer of their own,
+so an installed PC doesn't.
 
 ## User scenarios
 
@@ -48,28 +53,41 @@ a USB stick,
 stick first in the boot order),
 **Then** the firmware starts the GlassineOS loader from the stick's removable-media path,
 the loader starts the session, and the first console asks for the language and the
-keyboard layout (the console takes the layout at once), then shows a shell with what the
-drive holds (the release, the installer), that it is a developer preview, and how to
-install. No disk of the PC is written, and nothing on the drive changes while the session
-runs.
+keyboard layout (the console takes the layout at once). The GlassineOS desktop then
+appears, as on an installed PC, for a temporary live user with no password: no first-run
+setup is asked, the desktop is in the chosen language and has the chosen keyboard layout,
+and the installer's window is open on top of it. The person can set the window aside and
+use the desktop; the desktop lists the installer among its apps, which opens it again.
+No disk of the PC is written, and nothing on the drive changes while the session runs.
 
-### Scenario 2 – Install from the session (P1)
+### Scenario 2 – Install from the window (P1)
 
-**Given** the running session,
-**When** the person starts the install and answers the installer,
+**Given** the installer's window in the running session,
+**When** the person goes through its screens (what this PC is, what an installation would
+keep, back up and replace, the plan) and confirms the plan,
 **Then** the installer installs the drive's release from the drive's own release folder
-(no network), keeps its installation record and backup on the drive, and the PC then
-starts GlassineOS from the disk it was installed on alone, in the language and with the
-keyboard layout chosen at the session's start.
+(no network), keeps its installation record and backup on the drive, and shows the
+progress and the end in the window. Nothing is written to any disk of the PC before that
+confirmation: the screens before it only read. The PC then starts GlassineOS from the disk
+it was installed on alone, in the language and with the keyboard layout chosen at the
+session's start, and asks its first-run setup (the person's account).
 
-### Scenario 3 – The drive is never a target (P1)
+### Scenario 3 – The window goes away during an install (P1)
+
+**Given** an installation that is writing,
+**When** the window is closed or ends abnormally,
+**Then** the installation goes on to its end, and the window opened again shows where it
+is; when the session itself ends (a power cut), the installer's record on the drive is the
+way on: the session started again offers to carry on from it.
+
+### Scenario 4 – The drive is never a target (P1)
 
 **Given** the running session,
-**When** the installer inspects the PC,
+**When** the installer inspects the PC (in its window, or on a console),
 **Then** it names the drive as the disk it runs from, and a plan that would write to the
 drive is refused.
 
-### Scenario 4 – Secure Boot on (P2)
+### Scenario 5 – Secure Boot on (P2)
 
 **Given** a PC whose firmware enforces Secure Boot,
 **When** the person starts it from the drive,
@@ -79,13 +97,20 @@ on to its next boot entry. Where the drive is offered (its release's notes, a do
 page), it says that the drive starts only with Secure Boot off and that it is switched
 off in the firmware's set-up.
 
-### Scenario 5 – Find and check the newest drive (P2)
+### Scenario 6 – Find and check the newest drive (P2)
 
 **Given** a web page or a tool that knows only this repository,
 **When** it lists the published PC releases,
 **Then** the newest one carries the drive image as an asset of its own, whose size and
 SHA-256 the release's listing gives (and, for tools, its `release.json`), so the page can
 offer it and the download can be checked before it is written to a stick.
+
+### Scenario 7 – A console for developers (P3)
+
+**Given** the running session,
+**When** a developer switches to the second console,
+**Then** it is logged in with the greeting and the session's commands (`glassine-drive`):
+the installer's read-only commands on this PC, the install, and the two questions again.
 
 ## Requirements
 
@@ -132,38 +157,65 @@ offer it and the download can be checked before it is written to a stick.
   except by the install (FR-008) and the kernel's replay of the data file system's
   journal when an install was cut off. A start that fails says why on the console and stays
   in a shell there.
+- **FR-005a**: The root's lowest layers are the release's base and, above it, the live
+  layer: a read-only tree on the data partition with the installer window and every
+  program and library it needs that the base lacks. It is made at the drive's build from
+  the release's own base (so its packages agree with the base's), from a list of packages
+  locked to exact versions for x86-64 (`drive/live-lock.x86_64`, refreshed like a stage's
+  lock), and it is never part of the release or of the installed system. It costs the
+  session no memory beyond what is loaded from it. The drive's build reports its size and
+  the drive's total size.
 - **FR-006**: In the session none of GlassineOS's boot, deployment, update, hibernation
   or restart services runs: every OpenRC service of the base whose name starts with
-  `glassine-` is taken out of the runlevels in the memory layer, save
-  `glassine-font-cache`, and the drive's own service `glassine-drive` is added. The
-  base carries the console keymaps of the layouts the installer offers. A service
-  the base adds later stays out until this list names it. The base's file system table
-  line that locks a deployment's root read-only is left out in the memory layer: the
-  session's root stays writable, its changes in memory.
+  `glassine-` is taken out of the runlevels in the memory layer, except the ones named in
+  one list: `glassine-font-cache` and the ones the desktop session needs (the session
+  itself). The drive's own service `glassine-drive` is added. The base carries the console
+  keymaps of the layouts the installer offers. A service the base adds later stays out
+  until the list names it. The base's file system table line that locks a deployment's
+  root read-only is left out in the memory layer: the session's root stays writable, its
+  changes in memory.
+- **FR-006a**: The desktop runs for a temporary live user: an account made in the memory
+  layer, with no password, in the groups the desktop needs, whose home is in memory. It
+  exists on no disk. The first-run setup doesn't run: the desktop session has a switch for
+  it, which the drive's start sets, and the desktop is the same programs as on an
+  installed PC. The desktop session starts only after the first console's questions, with
+  their answers: the language (as `LANG`) and the keyboard layout (the compositor's
+  layout and the on-screen keyboard's).
+
 - **FR-007**: The first console logs in as root by itself and asks first for the language
   and then for the keyboard layout, each from the short list the installer offers
   (installer spec 001 FR-012d; Enter takes the default, English (US) and the US layout);
-  the console takes the chosen layout at once, and the session's shell the language.
-  Then it greets the person with the release, the installer, one line saying that the
-  drive is a developer preview untried on real PCs whose install writes to the chosen
-  disk, and the command `glassine-drive`, whose subcommands are `status`, `inspect` and
-  `plan` (the installer's read-only commands on this PC), `install`, and `settings` (the
-  two questions again, or both values given without asking), with how a disk is chosen
-  and an example. The options of `inspect`, `plan` and `install` go to
-  `glassine-install`. The first console shows the cursor.
+  the console takes the chosen layout at once. Then the desktop starts (FR-006a). The
+  second console is logged in by itself too, with the greeting and the command
+  `glassine-drive`: the release, the installer, one line saying that the drive is a
+  developer preview untried on real PCs whose install writes to the chosen disk, and the
+  subcommands `status`, `inspect` and `plan` (the installer's read-only commands on this
+  PC), `install`, and `settings` (the two questions again, or both values given without
+  asking), with how a disk is chosen and an example. The options of `inspect`, `plan` and
+  `install` go to `glassine-install`.
+- **FR-007a**: When the desktop is up, the installer's window opens on top of it, filling
+  the display, and shows the installer's screens (installer spec 006). The window is also
+  an app of the desktop (it has its own entry in the app list), so it can be opened again
+  after it is closed. It takes the session's language and keyboard layout as the
+  installer's choices `language` and `keyboard`.
 
 ### The install
 
-- **FR-008**: `glassine-drive install` runs `glassine-install install --pc` from the
-  drive's data partition (so the installer knows the disk it runs from by its program),
-  with the drive's release folder and the installer's `uefi-pc.toml`. For that command
-  only, the data partition is mounted read-write, and the installation record (with its
-  inputs and kept files) and the backup go to `records/<time>/` on it; afterwards it is
-  read-only again. `plan` and `install` ask the installer for its untried steps
-  (`--developer`) and give it the session's language and keyboard as the choices
-  `language` and `keyboard`, unless the person's options give them; nothing else is
-  added. What the installer asks, plans, refuses and needs confirmed is its own
-  (installer spec 001). A backup larger than the drive's free space is the installer's
+- **FR-008**: The install, started from the installer's window or by `glassine-drive
+  install`, runs `glassine-install install --pc` from the drive's data partition (so the
+  installer knows the disk it runs from by its program), with the drive's release folder
+  and the installer's `uefi-pc.toml`. For that run only, the data partition is mounted
+  read-write, and the installation record (with its inputs and kept files) and the backup
+  go to `records/<time>/` on it; afterwards it is read-only again. The window starts the
+  run only when the person confirms the plan on its confirm screen, and the installer's
+  confirmation is that act (the window gives the core the plan it showed and the text of
+  the control; the core refuses a plan other than that one). The run is the session's own
+  process, not the window's: closing the window doesn't stop it (Scenario 3). A run cut
+  off is carried on from its record (`resume`), offered by the window. `plan` and
+  `install` ask the installer for its untried steps (`--developer`) and give it the
+  session's language and keyboard as the choices `language` and `keyboard`, unless the
+  person's options give them; nothing else is added. What the installer asks, plans,
+  refuses and needs confirmed is its own (installer spec 001). A backup larger than the drive's free space is the installer's
   case of a backup that doesn't fit where the person chose.
 - **FR-008a**: A PC's base starts with the language and keyboard layout the installer
   wrote to the installed boot partition's settings record (boot `docs/boot-partition.md`,
@@ -192,27 +244,39 @@ offer it and the download can be checked before it is written to a stick.
 
 ### Testing
 
-- **FR-011**: A QEMU test (OVMF, no Secure Boot) starts the drive image as a USB stick
-  with a second, blank NVMe disk, has the session install on the blank disk, then starts
-  the machine from that disk alone through its new firmware boot entry, and sees the
-  first start select the first deployment and the next start boot it. In the session it
-  also checks that the installer names the drive as the disk it runs from and refuses a
-  plan onto it, and afterwards that the drive's boot partition is byte for byte as made
-  and the record is on the data partition. It installs with a language and a keyboard
-  layout that aren't the defaults, and checks that the session has that layout's console
-  keymap, that the plan names both, and that the installed system starts with both
-  (its console keymap and its language) while the record is gone from its boot partition.
-- **FR-012**: The test hook, for the test only: the kernel command-line word
+- **FR-011**: A QEMU test (OVMF, no Secure Boot, a virtual display and input devices)
+  starts the drive image as a USB stick with a second, blank NVMe disk. It sees the
+  session reach the desktop and the installer's window (named markers the session writes,
+  and screenshots of the virtual display, saved as CI artifacts, that are not blank), has
+  the installer's screens driven through their controls as a person would, from the start
+  screen to the confirmed plan and the end of the install on the blank disk, then starts
+  the machine from that disk alone through its new firmware boot entry, sees the first
+  start select the first deployment and the next start boot it, and sees the installed
+  system reach its first-run setup (a screenshot, not blank). In the session it also checks
+  that the installer names the drive as the disk it runs from and refuses a plan onto it,
+  and afterwards that the drive's boot partition is byte for byte as made and the record
+  is on the data partition. It installs with a language and a keyboard layout that aren't
+  the defaults, and checks that the session's desktop has that layout, that the plan names
+  both, and that the installed system starts with both (its console keymap and its
+  language) while the record is gone from its boot partition. A second run kills the
+  window while the install writes, and checks that the install ends complete anyway
+  (Scenario 3); a third cuts the session itself and checks that the record carries on to
+  a complete install. A hang of the guest times out.
+- **FR-012**: The test hooks, for the test only: the kernel command-line word
   `glassine.drive.test=install:<serial>` makes the session, at its start, run the checks
-  of FR-011 (the first console's shell, the greeting, the plan) and install on the disk with that serial number,
-  answering the installer's confirmation itself, print the outcome on the console and
-  power the machine off. With it, the first console doesn't ask: the word
-  `glassine.drive.test.settings=<language>,<keyboard>` gives the session's language and
-  keyboard (none: the defaults), the plan takes them from the session and the install
-  gets them as choices. It acts only on a disk whose serial number begins with
-  `glassine-ci-` (QEMU's disks in the test). The word is on no drive as made: the test
-  writes it into the session's `set.rec` (with its check line), as it adds the serial
-  console.
+  of FR-011 (the second console's shell, the greeting, the plan) and install from the
+  console on the disk with that serial number, answering the installer's confirmation
+  itself, print the outcome on the console and power the machine off; the word
+  `glassine.drive.test=window:<serial>` makes the session, once the window is up, press
+  the window's controls by their names (the installer's own list of screens and their
+  controls, in order) up to and including the confirm control, on the disk with that
+  serial number, and report each step on the console. With either, the first console
+  doesn't ask: the word `glassine.drive.test.settings=<language>,<keyboard>` gives the
+  session's language and keyboard (none: the defaults), the plan takes them from the
+  session and the install gets them as choices. They act only on a disk whose serial
+  number begins with `glassine-ci-` (QEMU's disks in the test). The words are on no drive
+  as made: the test writes them into the session's `set.rec` (with its check line), as it
+  adds the serial console.
 
 ## Contracts
 
@@ -223,6 +287,8 @@ offer it and the download can be checked before it is written to a stick.
 | Boot partition layout, recovery image, kernel set | consumed (`boot`) | the release's `layout_boot_commit` | `docs/boot-partition.md` |
 | The loader | consumed (`loader`) | the release's `boot-loader` | loader spec 001 |
 | `glassine-install install --pc`, `inspect`, `plan`, `uefi-pc.toml` | consumed (`installer`) | `INSTALLER_COMMIT` | installer spec 001, README |
+| The installer window and the screens it shows | consumed (`installer`) | `INSTALLER_COMMIT` | installer spec 006 |
+| The desktop session and its first-run setup switch | consumed (`shell`) | the pinned package version | shell README, "Runtime interfaces" |
 | The choices `language` and `keyboard` and their ids | consumed (`installer`) | `INSTALLER_COMMIT` | installer spec 001 FR-012d, `uefi-pc.toml` |
 | The settings record on an installed boot partition | consumed (`boot`) | `format=1` | boot `docs/boot-partition.md`, "The settings record" |
 
@@ -235,7 +301,7 @@ firmware that refuses to start the loader leaves the PC as it was.
 
 ## Out of scope
 
-- A graphical session and the installer's browser screens in a kiosk on the drive.
+- The installer window on other systems (the Windows wrapper is undecided, decision 0015).
 - Settings or answers on the drive made before it starts; unattended installs.
 - Growing the data partition to the size of the stick.
 - Downloading a newer release in the session; arm64 PCs.
@@ -246,3 +312,8 @@ firmware that refuses to start the loader leaves the PC as it was.
   published.
 - **SC-002**: A drive made twice from the same release carries the same identities
   (FR-003).
+- **SC-003**: The live session reaches the desktop and the installer's window in the
+  QEMU test, with screenshots that are not blank, and the whole install from the window
+  passes the test of FR-011 before a drive is published.
+- **SC-004**: The size of the live layer, and the drive's size with and without it, is
+  reported with each build (FR-005a); the installed system carries none of it.

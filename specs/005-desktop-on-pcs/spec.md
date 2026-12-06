@@ -150,7 +150,6 @@ No firmware, kernel or per-vendor driver is added by this feature.
 ## Out of scope
 
 - A device stage for a particular PC (its touch, pen, sensor and sound quirks).
-- The installer drive's session (spec 004): it stays a console session.
 - Secure Boot, hibernation and sleep on PCs.
 - The greeter or lock screen for several accounts.
 
