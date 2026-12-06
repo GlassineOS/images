@@ -371,7 +371,7 @@ check "uefi-pc: an unchanged lock with a dropped version: pulled by its key, not
 timeout 600 "$C/scripts/registry" exports uefi-pc "$O/uout2" --no-registry > "$O/uexp2.out" 2>&1 && urc=0 || urc=$?
 check "uefi-pc: the same lock built from the repositories: refused, naming the held line" '[ $urc != 0 ] && grep -q "linux-firmware-intel=19990101-r0 *offered:" "$O/uexp2.out"'
 # linux-stable moves: another key, not published, so it is built (and everything moves with it)
-sed -i 's/^linux-stable=.*/linux-stable=7.1.5-r0/' "$UL"; cg commit -q -am "linux-stable moved"
+sed -i 's/^linux-stable=.*/linux-stable=7.1.99-r0/' "$UL"; cg commit -q -am "linux-stable moved"
 check "uefi-pc: linux-stable moved: another key, not published" '[ "$("$C/scripts/registry" keys uefi-pc | cut -d" " -f2)" != "$U2" ] && "$C/scripts/registry" status uefi-pc | grep -q "not published"'
 
 # the registry stopped: no answer, told apart from not published
