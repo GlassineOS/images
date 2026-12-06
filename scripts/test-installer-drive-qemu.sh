@@ -6,7 +6,7 @@
 # starts alone through the first start into the first deployment
 # (scripts/test-installer-drive-qemu.py has the steps and what each checks).
 #
-#   scripts/test-installer-drive-qemu.sh [--mode window|window-kill|install] (--drive IMAGE | RELEASE_DIR)
+#   scripts/test-installer-drive-qemu.sh [--mode window|window-kill|window-cut|install] (--drive IMAGE | RELEASE_DIR)
 #   exit 0 = every QTEST check passed
 #
 # With RELEASE_DIR, scripts/installer-drive makes the drive first (in the test's work
@@ -26,7 +26,7 @@ ALPINE=$(sed -n 's/^ARG ALPINE=//p' "$P/Dockerfile" | head -n 1)
 die() { echo "test-installer-drive-qemu: $*" >&2; exit 1; }
 DRIVE='' MODE=window
 if [ "${1:-}" = --mode ]; then MODE=${2:-}; shift 2; fi
-case $MODE in window | window-kill | install) ;; *) die "--mode: window, window-kill or install" ;; esac
+case $MODE in window | window-kill | window-cut | install) ;; *) die "--mode: window, window-kill, window-cut or install" ;; esac
 case "${1:-}" in
 --drive) DRIVE=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") ;;
 -* | '') sed -n 's/^#   //p' "$0" >&2; exit 2 ;;

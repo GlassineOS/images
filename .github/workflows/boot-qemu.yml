@@ -124,6 +124,10 @@ jobs:
         env:
           INSTALLER_CHECKOUT: .out/test-pc-release-qemu/installer
         run: sh scripts/test-installer-drive-qemu.sh --mode window-kill --drive "$(ls "$RUNNER_TEMP"/installer-drive/glassine-drive-*.img)"
+      - name: the machine is cut while the install writes, and the drive's window resumes it
+        env:
+          INSTALLER_CHECKOUT: .out/test-pc-release-qemu/installer
+        run: sh scripts/test-installer-drive-qemu.sh --mode window-cut --drive "$(ls "$RUNNER_TEMP"/installer-drive/glassine-drive-*.img)"
       - name: the screenshots of the drive's session
         if: always()
         uses: actions/upload-artifact@v7

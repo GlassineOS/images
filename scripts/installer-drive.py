@@ -225,7 +225,8 @@ def build(a, rel, doc, raw, arts, base_id, krel, w):
                   ('lib/glassine-drive/session-shell', 0o100755, f('session-shell')),
                   ('lib/glassine-drive/session-shell2', 0o100755, f('session-shell2')),
                   ('lib/glassine-drive/session-window', 0o100755, f('session-window')),
-                  ('lib/glassine-drive/steps-install.json', 0o100644, f('steps-install.json'))])
+                  ('lib/glassine-drive/steps-install.json', 0o100644, f('steps-install.json')),
+                  ('lib/glassine-drive/steps-resume.json', 0o100644, f('steps-resume.json'))])
 
     # the initrd: microcode (by file name), the initramfs, the boot modules, the start archive
     micro = sorted((Path(x['file']).name, r) for r, x in arts.items() if r == 'microcode' or r.startswith('microcode-'))

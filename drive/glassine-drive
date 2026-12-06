@@ -300,11 +300,17 @@ window_hook() {
 	say "test hook: root: $(awk '$2 == "/" { print $1, $3, substr($4, 1, 2) }' /proc/mounts | tail -n 1)"
 	"$0" settings "${tl:-en-us}" "${tk:-en-us}" > "$R/settings.txt" 2>&1
 	say "test hook: settings ${tl:-en-us} ${tk:-en-us}: $(cat "$R/settings.txt")"
-	own_checks
-	n=$(disk_of_serial "$s") || { say "test hook: no single disk $s"; return 0; }
-	say "test hook: the disk with serial $s is disk $n"
 	mkdir -p "$R/test"
-	sed "s/@DISK@/disk$n/g" /usr/share/glassine-drive/steps-install.json > "$R/test/steps.json"
+	if [ "${3:-}" = resume ]; then
+		# the session after a cut: the window shows the record and the test presses Resume
+		cp /usr/share/glassine-drive/steps-resume.json "$R/test/steps.json"
+		say "test hook: a session after a cut: the install is resumed from its record"
+	else
+		own_checks
+		n=$(disk_of_serial "$s") || { say "test hook: no single disk $s"; return 0; }
+		say "test hook: the disk with serial $s is disk $n"
+		sed "s/@DISK@/disk$n/g" /usr/share/glassine-drive/steps-install.json > "$R/test/steps.json"
+	fi
 	[ "${3:-}" = kill ] && : > "$R/test/kill-window"
 	cmd_live
 	# the desktop's markers
@@ -320,10 +326,11 @@ window_hook() {
 	i=0
 	while [ $i -lt 900 ] && ! grep -q '^window: steps: done\|FAILED' "/tmp/glassine-window.log" 2>/dev/null; do sleep 1; i=$((i + 1)); done
 	say "test hook: window steps finished after $i s"
+	j=0
+	while [ $j -lt 120 ] && ! [ -s /run/glassine-installer/events.log ]; do sleep 1; j=$((j + 1)); done
+	say "test hook: the install is writing"
 	if [ -e "$R/test/kill-window" ]; then
 		# the install runs as the session's own process: the window's end doesn't stop it (Scenario 3)
-		j=0
-		while [ $j -lt 120 ] && ! [ -s /run/glassine-installer/events.log ]; do sleep 1; j=$((j + 1)); done
 		pkill -f glassine-install-window
 		say "test hook: the window was killed (the install running)"
 	fi
@@ -344,7 +351,7 @@ cmd_start() {
 	done
 	tk=''
 	for w in $(cat /proc/cmdline); do
-		case $w in glassine.drive.test.kill=window) tk=kill ;; esac
+		case $w in glassine.drive.test.kill=window) tk=kill ;; glassine.drive.test.resume=1) tk=resume ;; esac
 	done
 	for w in $(cat /proc/cmdline); do
 		case $w in

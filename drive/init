@@ -114,6 +114,7 @@ install -m 0755 $S/session-shell "$NEW/usr/lib/glassine-drive-shell"
 install -m 0755 $S/session-shell2 "$NEW/usr/lib/glassine-drive-shell2"
 install -m 0755 $S/session-window "$NEW/usr/lib/glassine-drive-window"
 install -D -m 0644 $S/steps-install.json "$NEW/usr/share/glassine-drive/steps-install.json"
+install -D -m 0644 $S/steps-resume.json "$NEW/usr/share/glassine-drive/steps-resume.json"
 mkdir -p "$NEW/etc/runlevels/default"
 ln -sf /etc/init.d/glassine-drive "$NEW/etc/runlevels/default/glassine-drive"
 # the first and the second console log in by themselves; no soft restart in a session

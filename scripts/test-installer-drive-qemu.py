@@ -36,7 +36,9 @@ installer's window (the user, the keyboard layout, no first-run setup, screensho
 display that are not blank), the installer's screens pressed through to the install, the install
 (the session's own process), then the installed disk's two starts and its first-run setup on
 the screen. --mode window-kill kills the window while the install writes and expects it to end
-complete anyway (Scenario 3). --mode install is the console hook of the second console
+complete anyway (Scenario 3); --mode window-cut cuts the machine itself while the install writes,
+starts the drive again and has the window's Resume pressed: the install carries on from its record
+and ends complete (Scenario 3). --mode install is the console hook of the second console
 (the checks of the console path). Screenshots go to the work folder (*.png).
 
 Every result is a line "QTEST ok|FAIL ..."; exit 0 when none failed.
@@ -134,7 +136,7 @@ def main():
     ap = argparse.ArgumentParser()
     for a in ('installer', 'drive', 'work'):
         ap.add_argument('--' + a, type=Path, required=True)
-    ap.add_argument('--mode', choices=('window', 'window-kill', 'install'), default='window')
+    ap.add_argument('--mode', choices=('window', 'window-kill', 'window-cut', 'install'), default='window')
     ap.add_argument('--boot-timeout', type=int, default=900)
     ap.add_argument('--session-timeout', type=int, default=int(os.environ.get('QTEST_SESSION_TIMEOUT', 5400)))
     ap.add_argument('--firmware-timeout', type=int, default=int(os.environ.get('QTEST_FIRMWARE_TIMEOUT', 600)))
@@ -203,6 +205,7 @@ def main():
     # stick not removable, and last at the image's own size (which fails the stick-size
     # check); the try that started is reported.
     t0 = time.monotonic()
+    cut_text = ''
     tries = [('removable', cmd)] * 2 + [('not removable', [a.replace('removable=on', 'removable=off') for a in cmd]),
                                          ('at the image\'s own size', cmd)]
     for n, (how, c) in enumerate(tries, 1):
@@ -238,6 +241,32 @@ def main():
                         break
                     time.sleep(wait)
                     shot(T, qsock, cw, name, why)
+                if args.mode == 'window-cut':
+                    # the machine is cut while the install writes (a power loss): QEMU quits at once
+                    g.until(('test hook: the install is writing',) + fatal, args.session_timeout)
+                    time.sleep(25)
+                    s_ = socket.socket(socket.AF_UNIX)
+                    s_.connect(str(qsock))
+                    for m_ in ({'execute': 'qmp_capabilities'}, {'execute': 'quit'}):
+                        s_.sendall(json.dumps(m_).encode() + b'\n')
+                        time.sleep(1)
+                    s_.close()
+                    g.p.wait(timeout=60)
+                    first = log.read_text(errors='replace')
+                    print('QTEST info the machine was cut while the install wrote; starting the drive again', flush=True)
+                    # the session after the cut: the same drive and disk; the window's Resume is pressed
+                    hook2 = hook + ' glassine.drive.test.resume=1'
+                    (cw / 'set.rec').write_bytes(T.record_text([(k, hook2 if k == 'cmdline' else v) for k, v in lines]))
+                    R.run('mcopy', '-o', '-i', img, cw / 'set.rec', f'::/glassine/recovery/{sid}/set.rec')
+                    esp_before = range_sha(drive, eoff, esize)
+                    log = cw / 'session-resume.log'
+                    g = R.Guest(cmd, log)
+                    g.until(('test hook: the install ended',) + fatal, args.session_timeout)
+                    time.sleep(2)
+                    shot(T, qsock, cw, 'session-done', 'the resumed install ended, in the window')
+                    g.stop(600)
+                    cut_text = first
+                    break
                 got = g.until(('test hook: the install ended',) + fatal, args.session_timeout)
                 time.sleep(2)
                 shot(T, qsock, cw, 'session-done', 'the end of the install in the window')
@@ -250,6 +279,8 @@ def main():
     time.sleep(1)
     print(f'QTEST info the session started on try {n} of {len(tries)} (the stick {how})', flush=True)
     text = log.read_text(errors='replace')
+    if args.mode == 'window-cut':
+        text = cut_text + '\n' + text
     res(how != 'at the image\'s own size', f'the drive starts from a stick larger than the image (started: the stick {how})')
     for x in text.splitlines():
         if any(k in x for k in ('LOADER_START', 'START recovery', 'NOTHING_STARTED', 'no loader record', 'glassine-drive:', 'efi: EFI v')):
@@ -291,6 +322,9 @@ def main():
         res('window: not followed' not in text, 'the window followed no link out of the installer\'s own pages')
         me = re.search(r'test hook: the install ended: (.*)', text)
         res(me is not None and '"outcome": "complete"' in me.group(1), f'the install, run by the session, ended complete ({me.group(1)[:120] if me else "none"})')
+        if args.mode == 'window-cut':
+            res('test hook: a session after a cut: the install is resumed from its record' in text and 'test hook: the install ended' in text,
+                'after the cut the drive started again and the window resumed the install from its record')
         if args.mode == 'window-kill':
             res('test hook: the window was killed' in text, 'the window was killed while the install ran, and the install ended complete anyway')
         m3 = re.match(r'(.*)(0)', 'install ended 0') if me is not None and '"outcome": "complete"' in me.group(1) else None
