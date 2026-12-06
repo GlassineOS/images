@@ -11,6 +11,9 @@ glassine-handwriting-model
 glassine-handwriting-samples
 glassine-home
 glassine-pim
+# the English word suggestions of the keyboard (the model needs its judge model, which both
+# architectures publish)
+glassine-predict-model-en
 glassine-shell
 sway-glassine
 wvkbd-glassine

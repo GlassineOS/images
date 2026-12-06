@@ -28,7 +28,10 @@ console on an installed set, a start of it, the disk's checks):
      boot 2 boots that deployment, which the boot-success step accepts before the power
      button is pressed; the boot partition's settings record names de and de, and the
      deployment's /etc has the de console keymap and LANG=de_DE.UTF-8, and the record is
-     gone from the boot partition afterwards.
+     gone from the boot partition afterwards; boot 3 (a marker script in the upper layer)
+     sees the installed system's first-run setup running, still asking for the language and
+     the keyboard layout, with the drive's answers selected (glassine-setup --prefill), and
+     keeps the Keyboard step as drawn from the installed state.
 
 With --mode window (the default) the hook is glassine.drive.test=window:<serial> and the session
 is the live desktop: the checks are those of images spec 004 FR-011: the desktop and the
@@ -391,9 +394,76 @@ def main():
     res(not {'glassine-settings', 'loadkmap'} & set(failed), f'boot 2: glassine-settings and loadkmap started ({failed})')
     T.disk_check(2, disk, dby, base_id, krel, dep)
     settings_check(disk, dby['glassine-userdata'], dep, T)
+    setup_run(args, cw, disk, dby['glassine-userdata'], dep, vars_fd, T)
     res(T.fat_get(cw, f'{disk}@@{bootp[4] * 512}', 'glassine/settings.rec') is None,
         'after boot 2: the settings record is gone from the boot partition (one-shot), the values kept in /etc')
     return finish(T)
+
+
+SETUP_SCRIPT = r"""#!/bin/sh
+# test-installer-drive-qemu's setup run (GlassineOS/shell spec 018): markers on the console
+# about the installed system's first-run setup, from a background job (a local.d script
+# must return)
+setsid sh -c '
+say() { echo "qtest-setup: $*" > /dev/console; }
+n=0
+while [ $n -lt 480 ]; do
+    pidof glassine-setup >/dev/null 2>&1 && break
+    sleep 2; n=$((n + 2))
+done
+sleep 20
+say "setup after $n s: $(pidof glassine-setup >/dev/null 2>&1 && echo up || echo down) needs=$(tr "\n" , < /run/glassine-setup.needs 2>/dev/null)"
+for l in $(/usr/bin/glassine-setup --prefill 2>/dev/null); do say "prefill: $l"; done
+/usr/bin/glassine-setup --render /etc/qtest-setup-keyboard.png --step keyboard --theme white >/dev/null 2>&1
+say "render: exit $?"
+say "done"
+' </dev/null >/dev/null 2>&1 &
+"""
+
+
+def setup_run(args, cw, disk, datap, dep, vars_fd, T):
+    """The installed system's first-run setup (shell spec 018): a start of the installed disk
+    with a marker script in its upper layer. The setup is running, still asks for the
+    language and the keyboard layout, and has the session's answers (the drive's language and
+    layout) selected; the keyboard step as the real system draws it is kept as a picture."""
+    res = T.res
+    T.upper(disk, datap, dep, {'etc/local.d/qtest-setup.start': (SETUP_SCRIPT.encode(), 0o755),
+                               'etc/runlevels/default/local': ('->', '/etc/init.d/local')})
+    ppm = cw / 'setup.ppm'
+    try:
+        rc, text = T.boot_set(args, cw, 3, disk, None, None, '', vars_fd, until='qtest-setup: done', then=3, shot=ppm)
+    finally:
+        png = None
+        l = T.loop(disk, datap)
+        try:
+            os.makedirs('/u', exist_ok=True)
+            T.sh('mount', '-t', 'ext4', '-o', 'ro,noload', l, '/u')
+            try:
+                f = Path(f'/u/media/glassine/deployments/{dep}/switch/etc/qtest-setup-keyboard.png')
+                if f.is_file():
+                    png = f.read_bytes()
+            finally:
+                T.sh('umount', '/u')
+        finally:
+            T.sh('losetup', '-d', l)
+        T.upper(disk, datap, dep, drop=('etc/local.d/qtest-setup.start', 'etc/qtest-setup-keyboard.png'))
+    marks = [x.split('qtest-setup:', 1)[1].strip() for x in text.splitlines() if 'qtest-setup:' in x]
+    for m in marks:
+        print('    setup: ' + m, flush=True)
+    sess = next((m for m in marks if m.startswith('setup after')), '')
+    res('qtest-setup: done' in text, 'installed system: the setup marker script ran to its end')
+    res('up needs=' in sess and 'system' in sess, f'installed system: the first-run setup is running and still asks the system steps ({sess})')
+    pre = dict(m[len('prefill: '):].split('=', 1) for m in marks if m.startswith('prefill: ') and '=' in m)
+    res(pre.get('language') == LANGUAGE and pre.get('layout') == KEYBOARD,
+        f'installed system: the setup opens with the drive\'s language and layout selected ({pre.get("language")}, {pre.get("layout")})')
+    res('keyboard' in pre.get('steps', '').split(',') and 'location' in pre.get('steps', '').split(','),
+        f'installed system: the Location and Keyboard steps are still shown ({pre.get("steps")})')
+    res(png is not None and png[:8] == b'\x89PNG\r\n\x1a\n', 'installed system: the Keyboard step drawn from the installed state (installed-setup-keyboard.png)')
+    if png:
+        (cw / 'installed-setup-keyboard.png').write_bytes(png)
+    if ppm.exists():
+        w, h, other = ppm_png(ppm, cw / 'installed-setup.png')
+        res(w >= 640 and other >= 0.01, f'screenshot installed-setup.png (the installed system\'s first-run setup on the screen): {w}x{h}, {other * 100:.1f} % not background')
 
 
 def settings_check(disk, datap, dep, T):
