@@ -452,8 +452,11 @@ done
 # the picture settles; the session has run long enough for the health check
 sleep 30
 say "session after $n s: sway=$(up sway-glassine) swayd=$(up glassine-swayd) setup=$(up glassine-setup) shell=$(up glassine-shell) panel-daemon=$(up glassine-epdd-desktop)"
-say "display.conf: $(tr "\n" " " < /etc/glassine/display.conf 2>/dev/null | cut -c1-120)"
-say "sway output: $(grep -m1 -i -E "output|drm|renderer" /var/log/sway.log 2>/dev/null | cut -c1-160)"
+say "display.conf: $(grep -h "^kind=" /etc/glassine/display.conf 2>/dev/null | tail -n 1)"
+for f in sway.log glassine-session.log seatd.log; do
+    tail -n 12 /var/log/$f 2>/dev/null | cut -c1-200 | while read -r l; do say "$f: $l"; done
+done
+say "dri: $(ls /dev/dri 2>/dev/null | tr "\n" " ") users: $(id user 2>/dev/null | cut -c1-120) $(grep -c . /etc/passwd) passwd lines"
 say "renderer fallback: $(cat /run/glassine/gpu-fallback 2>/dev/null || echo none)"
 GLASSINE_HEALTH_MIN_AGE=20 sh /etc/glassine-bootimg/health.d/40-glassine-desktop > /tmp/qt-health 2>&1
 say "health: exit $? $(head -n 1 /tmp/qt-health)"
