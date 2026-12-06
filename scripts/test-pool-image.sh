@@ -9,7 +9,8 @@
 # min_partition_bytes, nothing missing), the boot loader taken from --boot-loader and the
 # layout fetched from its URL; a boot loader or layout that isn't the pinned one, and
 # --boot-loader for a target without pins, refused before anything is made; a target
-# without pins and without --ramenv / --recovery names those roles missing; the pool image is small (not the partition), mounts read-only with
+# without pins and without --ramenv / --recovery names those roles missing; the same build
+# again gives the same pool image, byte for byte; the pool image is small (not the partition), mounts read-only with
 # bases/<A> read-only and carrying the base record's received UUID, modules/<release>,
 # state/format and the install marker; then, on a copy grown to min_partition_bytes as the
 # first start does, B's INCREMENTAL stream (base.from-A, as materialize made it) receives
@@ -172,6 +173,12 @@ check "release.json: format 1, entries by the installer's rules, kinds, min_part
 check "a target without pins, no --ramenv, no --recovery: those roles missing" "[ $rc = 0 ] && python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r[\"missing\"] == [\"ram-environment\", \"boot-loader\", \"partition-layout\", \"recovery\"], r[\"missing\"]; assert sorted(r[\"artifacts\"]) == [\"base\", \"kernel\"]' '$O/rel-nopins/release.json'"
 PI --build 20260101-100000 --boot "$BOOT" --out "$O/rel" "$A" fixture > "$O/o" 2>&1 && rc=0 || rc=$?
 check "an existing --out: exit 1" "[ $rc = 1 ] && grep -q exists '$O/o'"
+
+# --- reproducible: the same build again (a new container, a new scratch file system, other
+# change times on every copied file) gives the same pool image, bit for bit
+PI --build 20260101-100000 --boot "$BOOT" --out "$O/rel-again" "$A" fixture > "$O/o" 2>&1 && rc=0 || rc=$?
+check "the same build again: the pool image has the same bytes (reproducible)" "[ $rc = 0 ] && cmp -s '$O/rel/base/$IDA.pool.img' '$O/rel-again/base/$IDA.pool.img' && [ \"\$(sha256sum < '$O/rel-again/base/$IDA.pool.img')\" = \"\$(sha256sum < '$O/rel/base/$IDA.pool.img')\" ]"
+rm -rf "$O/rel-again"
 
 # --- keep_updates (boot spec 007, installer spec 002 FR-019a): B's deploy.conf keeps 16
 # updates, A's has none (1): B's least system partition counts 16 x 64 MiB, above the
