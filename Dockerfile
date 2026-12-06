@@ -267,6 +267,16 @@ RUN --mount=type=bind,source=stages/desktop,target=/run/stage \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
 COPY stages/desktop/rootfs/ /
+# The first-run setup's account (glassine-session runs the setup while there is no desktop
+# user), the same on every device: the locked system account glassine-setup, which creates
+# the person's account through doas. It is in /etc/passwd, which no package owns, so it is
+# made here, not by a package, and only where it is missing (a system account: a deployment
+# switch takes system accounts from the new base, so an existing machine gets this one
+# without a clash, GlassineOS/boot docs/deployments.md "Account merge"). Each step may
+# be run again: the account, its groups and its home are only made where missing.
+RUN getent passwd glassine-setup >/dev/null || adduser -S -D -h /var/lib/glassine/setup-home -s /bin/sh -g "first-run setup" glassine-setup; \
+    for g in input video audio seat; do id -nG glassine-setup | tr ' ' '\n' | grep -qx "$g" || addgroup glassine-setup $g; done; \
+    install -d -o glassine-setup -m 700 /var/lib/glassine/setup-home
 
 # Any e-ink device: the panel daemons the desktop's session starts (kind=epd, the default).
 FROM desktop AS eink
@@ -320,13 +330,6 @@ RUN --mount=type=bind,source=stages/device-uefi-pc,target=/run/stage \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
 COPY stages/device-uefi-pc/rootfs/ /
-# The first-run setup's account (glassine-session runs the setup while there is no desktop
-# user): the locked system account glassine-setup, which creates the person's account
-# through doas. A PC image has no preset user. The account is in /etc/passwd, which no
-# package owns, so it is made here, not by a package.
-RUN getent passwd glassine-setup >/dev/null || adduser -S -D -h /var/lib/glassine/setup-home -s /bin/sh -g "first-run setup" glassine-setup; \
-    for g in input video audio seat; do addgroup glassine-setup $g; done; \
-    install -d -o glassine-setup -m 700 /var/lib/glassine/setup-home
 # how many earlier deployments it keeps (GlassineOS/boot spec 007): KEEP_UPDATES derived
 # from its description's [data_partition] keep_updates (installer's devices/uefi-pc.toml,
 # FR-002: never by hand), appended to the deploy.conf above

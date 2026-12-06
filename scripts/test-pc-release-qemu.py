@@ -452,6 +452,7 @@ done
 # the picture settles; the session has run long enough for the health check
 sleep 30
 say "session after $n s: sway=$(up sway-glassine) swayd=$(up glassine-swayd) setup=$(up glassine-setup) shell=$(up glassine-shell) panel-daemon=$(up glassine-epdd-desktop)"
+say "setup account: $(getent passwd glassine-setup | cut -d: -f1,3,6,7)"
 say "display.conf: $(grep -h "^kind=" /etc/glassine/display.conf 2>/dev/null | tail -n 1)"
 for f in sway.log glassine-session.log seatd.log; do
     tail -n 12 /var/log/$f 2>/dev/null | cut -c1-200 | while read -r l; do say "$f: $l"; done
@@ -505,6 +506,8 @@ def desktop_run(args, cw, disk, datap, dep, vm, ir, cmdline, vars_fd, kid, direc
     res('qtest-desktop: done' in text, 'desktop boot: the marker script ran to its end (a hang times out before)')
     res('sway=up' in sess and 'swayd=up' in sess, f'desktop boot: the compositor and the window model are running ({sess})')
     res('setup=up' in sess or 'shell=up' in sess, 'desktop boot: the first-run setup (or the shell) is running')
+    res(any(m.startswith('setup account: glassine-setup:') and m.endswith(':/var/lib/glassine/setup-home:/bin/sh') for m in marks),
+        'desktop boot: the locked system account glassine-setup exists (the desktop stage makes it, on every device)')
     res('panel-daemon=down' in sess, 'desktop boot: no panel daemon runs')
     res(any(m.startswith('display.conf: kind=drm') for m in marks), 'desktop boot: the session reads kind=drm from the device stage')
     res(any(m.startswith('health: exit 0') for m in marks), 'desktop boot: the deployment health check passes (the session up and stable)')

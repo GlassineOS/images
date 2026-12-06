@@ -112,6 +112,15 @@ for l in /etc/runlevels/*/*; do
 	u=$(sed -n 's/^[[:space:]]*command_user="\{0,1\}\([^":]*\).*/\1/p' "$l" | head -n 1)
 	[ -z "$u" ] || case $u in *'$'*) ;; *) grep -q "^$u:" /etc/passwd || no "enabled service runs as an account that doesn't exist: ${l##*/} ($u)" ;; esac
 done
+# the first-run setup's account (the desktop stage makes it): where the session can run the
+# setup, the locked system account it runs as exists, the same on every device
+if [ -x /usr/sbin/glassine-session ] && [ -x /usr/bin/glassine-setup ]; then
+	u=$(awk -F: '$1 == "glassine-setup" { print $3 ":" $6 ":" $7 }' /etc/passwd)
+	[ -n "$u" ] || no "no glassine-setup account, the first-run setup cannot run"
+	[ -z "$u" ] || [ "${u%%:*}" -lt 1000 ] || no "glassine-setup is not a system account (uid ${u%%:*})"
+	[ -z "$u" ] || [ "${u#*:}" = "/var/lib/glassine/setup-home:/bin/sh" ] || no "glassine-setup: home and shell are ${u#*:}"
+	[ -z "$u" ] || grep -q '^glassine-setup:[!*]' /etc/shadow || no "glassine-setup is not locked"
+fi
 # a switch carries what this list names (GlassineOS/boot docs/deployments.md)
 [ -s /usr/share/glassine/migrate.list ] || no "no migrate list (/usr/share/glassine/migrate.list)"
 # the device's partitions agree: glassine-deploy's system and data partitions
