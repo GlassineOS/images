@@ -158,14 +158,16 @@ def live_layer(a, w, base_id, pool_img):
         shutil.copyfile('/etc/resolv.conf', merged / 'etc' / 'resolv.conf')
         before = set(run('chroot', merged, 'apk', 'info', '-v').split())
         lock = [x.strip() for x in a.live_lock.read_text().splitlines() if x.strip() and not x.startswith('#')]
-        pkgs = lock or ['glassine-installer-window']
+        # the window, and the desktop session's newest shell until the base carries the one with
+        # the live session's switch (shell spec 017)
+        pkgs = lock or ['glassine-installer-window', 'glassine-shell']
         say(f'live layer: apk add {len(pkgs)} package(s){" (locked)" if lock else " (newest: no lock yet)"}')
         extra = ['--repository', '/extra', '--allow-untrusted'] if a.extra_repo else []
         if a.extra_repo:
             (merged / 'extra').mkdir()
             run('mount', '--bind', a.extra_repo, merged / 'extra')
         try:
-            run('chroot', merged, 'apk', 'add', '--no-progress', '--no-cache', *extra, *pkgs)
+            run('chroot', merged, 'apk', 'add', '--no-progress', '--no-cache', '--upgrade', *extra, *pkgs)
         finally:
             if a.extra_repo:
                 subprocess.run(['umount', str(merged / 'extra')], capture_output=True)
