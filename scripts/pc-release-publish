@@ -18,14 +18,13 @@
 #   release.json gets the top-level key installer_drive (file, size, sha256 of the
 #   asset; image_size, image_sha256; compression). The folder's own release.json, in the archive, stays as it is.
 #   <parts> = the first 12 hex digits of the sha256 over the sorted "role sha256" lines of
-#   every role except base. The base id names the base's tree, not the bytes of the base
-#   role: that is a btrfs pool image (a fresh mkfs.btrfs UUID on every build) holding the
-#   kernel's modules and boot files too, so its sha256 differs between builds of one tree
-#   and must not decide the tag. Another kernel, initramfs, board, loader, splash or
-#   recovery on the same base is another release and gets another tag.
-# - A release of that tag that exists already: its release.json's per-role sha256 (base
-#   left out, as for the tag) must be the folder's (then nothing is done), else it fails:
-#   one tag, one set of bytes.
+#   every role, the base's included: the pool image is byte-reproducible (scripts/pool-image,
+#   docs/artifacts.md, "Reproducible"), so the same tree, kernel and boot give the same tag
+#   again. Another kernel, initramfs, board, loader, splash or recovery on the same base is
+#   another release and gets another tag, and so is the same tree built with another
+#   btrfs-progs (another layout of the pool image).
+# - A release of that tag that exists already: its release.json's per-role sha256 must be
+#   the folder's (then nothing is done), else it fails: one tag, one set of bytes.
 # - Made as a draft, published once every asset is up; a draft left by a cancelled run is
 #   deleted first. A prerelease: GlassineOS is unreviewed.
 # - Then only the newest N (default 3) published uefi-pc-* releases are kept; older ones
@@ -51,11 +50,9 @@ W=$(mktemp -d "${RUNNER_TEMP:-/tmp}/pc-release-publish.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 
 # what the folder is: target, build, base, the roles' sums
-# (the base role is left out: its bytes are not reproducible, see above)
 roles() { python3 -I -c 'import json,sys
 d=json.load(open(sys.argv[1]))
-for r,a in sorted(d["artifacts"].items()):
-    if r != "base": print(r, a["sha256"])' "$1"; }
+for r,a in sorted(d["artifacts"].items()): print(r, a["sha256"])' "$1"; }
 eval "$(python3 -I -c 'import json,sys,shlex
 d=json.load(open(sys.argv[1])); a=d["artifacts"]
 assert d.get("target")=="uefi-pc", "not a uefi-pc release"
@@ -117,7 +114,7 @@ size=$(stat -c %s "$W/a/uefi-pc-release.tar.zst")
 cat > "$W/notes.md" <<EOF
 A GlassineOS release for generic x86-64 UEFI PCs, made by this repository's boot-qemu workflow (pc-release job) at $SHA from build $BUILD.
 
-- base \`$BASE\`, kernel \`$KREL\`, parts \`$PARTS\` (the tag \`$TAG\` = the base id and a digest of every other role's sha256)
+- base \`$BASE\`, kernel \`$KREL\`, parts \`$PARTS\` (the tag \`$TAG\` = the base id and a digest of every role's sha256, the pool image's too)
 - boot loader: $LOADER
 - not supplied: ${MISSING:-nothing}
 

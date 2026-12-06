@@ -37,16 +37,19 @@ Options:
                      artifacts' modules/<release>.manifest
 
 The base role is one btrfs file system, made in a privileged container
-(scripts/pool-image-container.sh, loop device on a tmpfs, like materialize): mkfs.btrfs
-on a sparse file, GlassineOS/boot's `glassine-deploy init POOL --install-marker` on the
-empty, mounted pool (bases/, modules/, state/, the install marker state/install), the
-base's full stream received into bases/ (read-only, the received UUID the base record
-names, so later bases arrive as deltas), the modules stream of the build's kernel
-release into modules/, the base's boot/ files (its initramfs and, where the boot image
+(scripts/pool-image-container.sh), and it is byte-reproducible: the same base, kernel
+release, boot commit and margin give the same <base>.pool.img (docs/artifacts.md,
+"Reproducible"). GlassineOS/boot's `glassine-deploy init POOL --install-marker` lays out
+a scratch btrfs (bases/, modules/, state/, the install marker state/install), the base's
+full stream and the modules stream of the build's kernel release are received there, and
+the trees are copied out; then mkfs.btrfs --rootdir makes the image in user space, with
+its clock at the base id's date and its UUIDs from a seed, the base (read-only) and the
+modules as subvolumes, the base's boot/ files (its initramfs and, where the boot image
 has one, its device tree, each with its manifest, checked as boot's `receive --boot`
-checks them), then shrunk to what it allocates plus the margin (a whole MiB),
-checked (btrfs check, no mixed block groups) and read back. The image holds no free
-space for the partition: the first start grows the file system to the partition.
+checks them), the received UUIDs set offline (the base record's, so later bases arrive as
+deltas), grown by the margin (a whole MiB), checked (btrfs check, no mixed block groups)
+and read back against the received trees. The image holds no free space for the
+partition: the first start grows the file system to the partition.
 
 release.json (release_format 1):
   base             kind btrfs-pool-image, min_partition_bytes by spec 002 FR-019a (one
@@ -96,7 +99,7 @@ Environment: POOL_IMAGE_TMPFS (default 8g), POOL_IMAGE_IMG (the largest pool tri
 default 8 GiB), MATERIALIZE_IMAGE (default alpine:3.24).
 Exit: 0 done, 1 failed (nothing left at --out), 2 usage.
 """
-import json, os, re, shutil, subprocess, sys, tempfile, urllib.request
+import calendar, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -568,8 +571,15 @@ def main(argv):
               + (f'initramfs {m["initramfs"]} (a kernel set)' if pc else f'boot image {img}')
               + f'; layout by boot {boot_commit[:12]}')
 
+        # every time stamp in the image: midnight UTC of the base id's date. One tree is
+        # one base id (a rebuilt tree reuses the base), so it is the same for every build
+        # of these inputs, and the pool image is byte-reproducible (docs/artifacts.md)
+        md = re.match(r'(\d{8})-', base)
+        if not md:
+            raise Fail(f'base id {base}: not YYYYMMDD-<tree>')
+        sde = calendar.timegm(time.strptime(md.group(1), '%Y%m%d'))
         os.makedirs(os.path.join(stage, 'o'))
-        cmd = ['docker', 'run', '--rm', '--privileged',
+        cmd = ['docker', 'run', '--rm', '--privileged', '-e', f'SOURCE_DATE_EPOCH={sde}',
                '-e', f'BASE={base}', '-e', f'RUUID={ruuid}', '-e', f'STREAM={stream}',
                '-e', f'RELEASE={rel}', '-e', f'MSTREAM={mstream}',
                '-e', f'BOOTFILES={" ".join(boot_files)}',

@@ -287,31 +287,73 @@ like the RAM environment; or one image FILE, taken as it is.
 that the installer writes as bytes to the start of the system partition (the RAM
 environment only writes armed ranges; nothing on the device runs `mkfs` or `receive`
 during an install). It is made in a privileged container
-(`scripts/pool-image-container.sh`, a loop device on a tmpfs, like materialize):
+(`scripts/pool-image-container.sh`, a loop device on a tmpfs for the scratch file
+system, like materialize), and **it is byte-reproducible** (below):
 
-1. `mkfs.btrfs` on a sparse file about the size of what it will hold (the streams'
-   uncompressed size + 256 MiB, doubled until it fits): btrfs sizes its chunks by the
-   file system's size and a shrink can't make a chunk smaller. No mixed block groups.
-2. GlassineOS/boot's `glassine-deploy init POOL --install-marker` on the empty, mounted
-   pool: `bases/`, `modules/`, `state/` as boot's `docs/deployments.md` defines it, and
-   the install marker `state/install`. The layout is boot's; this repository never
-   writes it by hand.
-3. The base's full stream received into `bases/<base-id>` (read-only, the received UUID
-   of its base record, so every later base arrives as a delta), and the build's modules
-   stream into `modules/<release>`: the release of the boot image in `kernel`.
-   Then the base's `boot/` files as GlassineOS/boot's `glassine-deploy receive --boot`
-   keeps them (boot's `docs/kernel-artifacts.md`, "On the system partition"): the
-   initramfs the release boots (a PC: the build's `initramfs`; a target with a boot image:
-   its boot record's `initramfs`) and, where the boot record names one, its device tree
-   (`dtb`), each with its manifest, under `boot/initramfs/` and `boot/dtb/`. Each is
-   checked first as `receive --boot` checks it (the manifest's `sha256` is the file's,
-   the name's id its first 16 hex digits, the name's commit12 or device the manifest's)
-   and read back. So the first kernel update on an installed system finds them.
-4. Shrunk to what it allocates + 64 MiB (`--margin`), a whole MiB, at least 256 MiB (the
-   kernel refuses a smaller btrfs); `btrfs check`, then mounted read-only once more and
-   checked. The image is not partition-sized: the first start grows the file system to
-   the partition (GlassineOS/boot). Every unit installed from one image has the same
-   btrfs fsid.
+1. A scratch btrfs on a loop device, where the kernel does what only it can: boot's
+   `glassine-deploy init POOL --install-marker` on the empty, mounted file system
+   (`bases/`, `modules/`, `state/` as boot's `docs/deployments.md` defines it, and the
+   install marker `state/install`; the layout is boot's, this repository never writes
+   it by hand), the base's full stream received into `bases/<base-id>` and the build's
+   modules stream into `modules/<release>` (the release of the boot image in `kernel`).
+   The received trees are copied to a plain directory (`rsync -aHAX`), with the base's
+   `boot/` files as GlassineOS/boot's `glassine-deploy receive --boot` keeps them (boot's
+   `docs/kernel-artifacts.md`, "On the system partition"): the initramfs the release
+   boots (a PC: the build's `initramfs`; a target with a boot image: its boot record's
+   `initramfs`) and, where the boot record names one, its device tree (`dtb`), each with
+   its manifest, under `boot/initramfs/` and `boot/dtb/`. Each is checked first as
+   `receive --boot` checks it (the manifest's `sha256` is the file's, the name's id its
+   first 16 hex digits, the name's commit12 or device the manifest's). So the first
+   kernel update on an installed system finds them. Nothing of this scratch file system
+   is in the image.
+2. `mkfs.btrfs --rootdir` makes the pool image from that directory in user space:
+   `bases/<base-id>` and `modules/<release>` as read-only subvolumes, zstd-compressed, no
+   mixed block groups, shrunk (`--shrink`) to what it holds. Its `--rootdir` sizes the
+   data chunk by the uncompressed tree, so the image holds some free space inside its
+   chunks, which the installed file system uses like any other.
+3. `scripts/btrfs-patch-roots.py` gives the two subvolumes their received UUIDs, as
+   the kernel's receive would: `received_uuid` (the base record's, so every later base
+   arrives as a delta; the modules' from their stream), `stransid` (the stream's),
+   `rtransid`, `stime`, `rtime` in the root items, and the UUID tree's
+   `UUID_KEY_RECEIVED_SUBVOL` entries that btrfs-progs' receive finds a delta's parent
+   by. Offline, on the unmounted image: the kernel's receive would stamp the clock and
+   its own counters.
+4. Grown by the margin (`btrfs filesystem resize --offline`: `--margin`, 64 MiB), a
+   whole MiB, at least 256 MiB (the kernel refuses a smaller btrfs); `btrfs check`, then
+   mounted read-only and checked: the layout, the received UUIDs, the boot files, and the
+   content manifests of `bases/<base-id>` and `modules/<release>` against the trees the
+   scratch file system received (`scripts/tree-manifest.py`: modes, owners, xattrs,
+   hard links, contents). The image is not partition-sized: the first start grows the
+   file system to the partition (GlassineOS/boot). Every unit installed from one image
+   has the same btrfs fsid.
+
+**Reproducible.** The same base id, kernel release, boot commit, margin and
+container image give the same `<base-id>.pool.img`, bit for bit
+(`scripts/test-pool-image.sh` builds it twice and compares). The kernel can't be made to
+do that: it stamps the clock into every inode and root item, lets writeback decide the
+extents, and counts inode sequence numbers as it goes. So the file system is made in
+user space, and what `mkfs.btrfs` takes from the environment is fixed:
+
+| What varied | How it is fixed |
+|---|---|
+| file system UUID, device UUID | `mkfs.btrfs -U` / `--device-uuid`, a hash of the base id and the kernel release |
+| chunk tree UUID, subvolume UUIDs (no option) | `uuid_generate` replaced by a counter seeded from the same hash (`scripts/pool-image-shim.c`, `LD_PRELOAD` for `mkfs.btrfs` only) |
+| creation time of every inode, subvolume and root item | the shim's `time`, `gettimeofday` and `clock_gettime`: `SOURCE_DATE_EPOCH`, midnight UTC of the base id's date (one tree is one base id, a rebuilt tree reuses the base, so it is the same for every build) |
+| `atime` and `ctime` of every inode (`mkfs` copies the source's; its `ctime` is when the container copied the tree) | the shim's `stat`, `lstat`, `fstat`, `fstatat`: `SOURCE_DATE_EPOCH`; `mtime` stays the file's own (the stream's) |
+| order of the tree walk (inode numbers, which name of a hard-linked file comes first, extent order), from the tmpfs's directory order | the shim's `nftw`, the one `mkfs.btrfs` calls: entries by name |
+| directories the build made or moved (`state/`, `boot/`, `bases/`, `modules/`, the subvolumes' top directories: their `mtime` is when they were received) | set to `SOURCE_DATE_EPOCH` |
+| `created=` in `state/install` (boot's `init` writes `date -u`) | `date` for that one command is `date -d @SOURCE_DATE_EPOCH` |
+| received UUID, `stransid`, `rtransid`, `stime`, `rtime`, UUID tree entries (the kernel's receive) | `scripts/btrfs-patch-roots.py` (above) |
+
+What it depends on: the `btrfs-progs` and `zstd` of the container image
+(`MATERIALIZE_IMAGE`, default `alpine:3.24`, which moves with Alpine's 3.24 updates: a
+new `btrfs-progs` may lay the file system out differently, and then the same inputs give
+another image, once; `scripts/pool-image-container.sh` prints the version), and the
+bytes of the streams, the boot files and boot's `init`. The kernel and the host don't
+matter for the bytes: the scratch file system only supplies the tree, which the
+content-manifest check ties to what the image holds. `min_partition_bytes` is computed
+from the superblocks' `bytes_used` of three images made the same way (the layout alone,
+with the base, with the modules), not from a mounted file system's `usage`.
 
 The boot that lays the pool out is the build's `boot_commit` (fetched from the
 Dockerfile's `BOOT`), so the layout and the initramfs that reads it come from one
@@ -359,7 +401,7 @@ drive made from it and tested (`scripts/installer-drive`,
 
 | | |
 |---|---|
-| tag | `uefi-pc-<base-id>-<parts>`, at the tested commit: the `base` role's `base`, and the first 12 hex digits of the sha256 over the sorted `role sha256` lines of every other role (the base role's own sha256 is left out: it is a btrfs pool image, a fresh `mkfs.btrfs` UUID per build, so one base id has many such images) |
+| tag | `uefi-pc-<base-id>-<parts>`, at the tested commit: the `base` role's `base`, and the first 12 hex digits of the sha256 over the sorted `role sha256` lines of every role, the pool image's included (it is byte-reproducible, see "Reproducible" above: the same tree, kernel and boot give the same tag; the same tree built with another `btrfs-progs` lays the pool image out differently and gets another tag) |
 | kind | prerelease (GlassineOS is unreviewed) |
 | `release.json` | the folder's, with one more top-level key, `installer_drive` (below): read it to see the roles' sizes and the drive before downloading |
 | `uefi-pc-release.tar.zst` | the whole folder under one directory `<tag>/` (tar: names sorted, owner 0:0, time 0; zstd); its `release.json` is the folder's own, without `installer_drive` |

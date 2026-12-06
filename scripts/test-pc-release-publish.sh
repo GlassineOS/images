@@ -1,9 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Host test of scripts/pc-release-publish with a stand-in gh (a directory of "published
-# releases"): the tag names the base and the parts, the same folder again does nothing,
-# another kernel on the same base is another tag, a rebuilt base role (other bytes, same
-# base id) is still the same release, a trial is refused, and the newest N are kept.
+# releases"): the tag names the base and the parts (every role's sha256, the pool image's
+# too: it is byte-reproducible), the same folder again does nothing, another kernel on the
+# same base is another tag, another pool image of the same base id (another btrfs-progs
+# laid it out) is another tag, a published tag with other bytes under it fails, a trial is
+# refused, and the newest N are kept.
 # Needs python3, tar and zstd.   scripts/test-pc-release-publish.sh   exit 0 = all pass
 set -eu
 P=$(cd "$(dirname "$0")/.." && pwd)
@@ -67,12 +69,26 @@ check "the same folder again: nothing to do" "grep -q 'nothing to do' $T/out && 
 folder f1b BASE1 "$a" "$(printf 'f%.0s' $(seq 64))"
 : > "$T/gh/log"
 pub "$T/f1b" --repo o/r
-check "same base id, another base role sha (rebuilt pool image): still the same release" "grep -q 'nothing to do' $T/out && ! grep -q 'release create' $T/gh/log"
+check "same base id, another base role sha (another pool image): another tag, published" "! grep -q 'nothing to do' $T/out && grep -q 'release create uefi-pc-BASE1-' $T/gh/log && [ \"\$(tags | wc -w)\" = 2 ]"
+t1b=$(tags | tr ' ' '\n' | grep -v "^$t1\$" | grep .)
+check "the two tags of one base id differ only in the parts" "[ '$t1' != '$t1b' ] && [ \"\${t1%-*}\" = \"\${t1b%-*}\" ]"
+# the pool image is reproducible: the same folder rebuilt (same bytes) is the same release
+folder f1c BASE1 "$a" "$x"
+: > "$T/gh/log"
+pub "$T/f1c" --repo o/r
+check "a rebuilt folder with the same bytes (same base sha too): the same release, nothing to do" "grep -q 'nothing to do' $T/out && ! grep -q 'release create' $T/gh/log && [ \"\$(tags | wc -w)\" = 2 ]"
+# a published tag whose pool image sha differs under it fails
+python3 -I -c 'import json,sys
+p=sys.argv[1]; d=json.load(open(p)); d["artifacts"]["base"]["sha256"]="9"*64; json.dump(d,open(p,"w"))' "$T/gh/$t1b/release.json"
+rc=0; pub "$T/f1b" --repo o/r || rc=$?
+check "a published tag with another pool image under it fails" "[ $rc != 0 ] && grep -q 'never re-used' $T/out"
+python3 -I -c 'import json,sys
+p=sys.argv[1]; d=json.load(open(p)); d["artifacts"]["base"]["sha256"]=sys.argv[2]; json.dump(d,open(p,"w"))' "$T/gh/$t1b/release.json" "$(printf 'f%.0s' $(seq 64))"
 
 folder f2 BASE1 "$b" "$x"
 : > "$T/gh/log"
 pub "$T/f2" --repo o/r
-check "same base, other kernel: a new tag, published" "[ \"\$(tags | wc -w)\" = 2 ] && grep -q 'release create uefi-pc-BASE1-' $T/gh/log && ! tags | grep -q 'uefi-pc-BASE1-[0-9a-f]*  '"
+check "same base, other kernel: a new tag, published" "[ \"\$(tags | wc -w)\" = 3 ] && grep -q 'release create uefi-pc-BASE1-' $T/gh/log"
 t2=$(ls -t "$T/gh" | grep -v log | head -1)
 check "the two tags differ" "[ '$t1' != '$t2' ]"
 
