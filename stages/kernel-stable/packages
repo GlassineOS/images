@@ -1,12 +1,12 @@
-# The kernel of a generic x86-64 PC: Alpine's long-term-support kernel, for real PCs
+# The kernel of a generic x86-64 PC: Alpine's stable kernel, for real PCs
 # (their storage, USB and graphics drivers as modules) and virtual machines alike.
-linux-lts
+linux-stable
 # The firmware it loads for common PC hardware (decision 0016: published for
 # redistribution, as locked distribution packages): GPUs (AMD, Intel i915 and xe), Intel
 # Wi-Fi, Bluetooth, audio and more (intel), Wi-Fi and Bluetooth of Qualcomm Atheros
 # (ath10k, ath11k, ath12k, qca), Realtek (rtw88, rtw89, rtlwifi, rtl_bt), Broadcom and
 # Cypress (brcm, cypress) and MediaTek, Realtek's Ethernet (rtl_nic). Each provides
-# linux-firmware-any, which linux-lts needs. scripts/kernel-package.sh moves them into
+# linux-firmware-any, which linux-stable needs. scripts/kernel-package.sh moves them into
 # the kernel's firmware/, with their licenses (the firmware-licenses-pc stage: the
 # packages carry none). NVIDIA's (nouveau) is not among them yet.
 linux-firmware-amdgpu

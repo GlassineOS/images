@@ -70,10 +70,10 @@ jobs:
             echo "$d: $(tar -tf "/tmp/$d.tar" | wc -l) entries, $(du -h "/tmp/$d.tar" | cut -f1)"
             echo "::endgroup::"
           done
-      - name: The kernel package's export (KERNEL=lts)
+      - name: The kernel package's export (KERNEL=stable)
         run: |
           # as the registry gives it (targets/uefi-pc): pulled when its key is published, so
-          # a held kernel-lts lock builds even when Alpine no longer offers a held version
+          # a held kernel-stable lock builds even when Alpine no longer offers a held version
           scripts/registry exports uefi-pc /tmp/kout
           mv /tmp/kout/kernel-export /tmp/kernel
           # the manifest without its firmware list (one name@sha256-16 per firmware file)

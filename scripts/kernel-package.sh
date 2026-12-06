@@ -4,7 +4,7 @@
 # its locked version), as the tree kernel-export carries (GlassineOS/boot's
 # docs/kernel-artifacts.md, "On the system partition"):
 #
-#   kernel-package.sh PACKAGE IMAGE      e.g. linux-lts /boot/vmlinuz-lts
+#   kernel-package.sh PACKAGE IMAGE      e.g. linux-stable /boot/vmlinuz-stable
 #
 # writes /out/modules/<release>/: the package's modules and depmod's files (as the
 # package installed them), the kernel image as vmlinuz (the x86 EFI stub: firmware
@@ -29,7 +29,7 @@
 # front of an initramfs yet: that is the loader's.
 #
 # What differs from a kernel compiled here (scripts/kernel.sh): the release is the
-# package's own (`uname -r`, e.g. 6.18.63-0-lts; Alpine's pkgrel is part of it, so two
+# package's own (`uname -r`, e.g. 7.1.5-0-stable; Alpine's pkgrel is part of it, so two
 # builds of the package don't share one), not <version>-<flavor>.<cfg6>-g<commit12>;
 # source names the package and its version (source=alpine:<package>=<version>); the
 # manifest has no builder, layout or config_sha256 (nothing here configures or

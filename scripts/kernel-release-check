@@ -20,7 +20,7 @@ Published means:
   carries), and the newest release folder of each target, DIR/<target>/releases/<id>/:
   when its kernel names this release, DIR must have that manifest to compare with.
 
-A distribution's kernel (a PC's linux-lts) keeps its release while its firmware could
+A distribution's kernel (a PC's linux-stable) keeps its release while its firmware could
 change: the lock refresh holds the firmware with the kernel package
 (scripts/kernel-lock.sh), and this check catches what gets past it. Exit 0: no published
 tree under the release, or the same one; 1: another tree, or it can't tell; 2: usage.

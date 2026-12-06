@@ -1,8 +1,8 @@
 # The kernel, device-tree, initramfs and boot-image exports of every target
 # (specs/003-kernel-outputs-registry, docs/registry.md), on an amd64 runner (the
 # kernel-build image is amd64 only). A target whose target file names exports= has only
-# those (uefi-pc: the PC's kernel, Alpine's linux-lts, so a build with an unchanged
-# kernel-lts lock pulls it and never needs Alpine to still offer a held version):
+# those (uefi-pc: the PC's kernel, Alpine's linux-stable, so a build with an unchanged
+# kernel-stable lock pulls it and never needs Alpine to still offer a held version):
 #
 #   kernel   each export published under its key is pulled, the others are built (with
 #            the registry's and GitHub's layer cache); all are checked with

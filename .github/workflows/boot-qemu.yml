@@ -19,7 +19,7 @@
 # (scripts/test-installer-drive-qemu.sh: the drive's session installs on a blank virtual
 # PC, which then starts from that disk alone); the drive is published with the release.
 # The x86_64 job (scripts/test-boot-qemu-x86_64.sh): the generic x86-64 UEFI PC's base,
-# Alpine's linux-lts and the initramfs built for x86-64, booted under UEFI firmware
+# Alpine's linux-stable and the initramfs built for x86-64, booted under UEFI firmware
 # (OVMF, the kernel's EFI stub) in qemu-system-x86_64 with KVM, through the same
 # deployment lifecycle.
 name: boot-qemu

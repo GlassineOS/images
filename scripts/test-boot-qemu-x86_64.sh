@@ -10,7 +10,7 @@
 #
 #   1. Builds the base (the chain up to base-export) and the second base of Scenario 2
 #      (FR-005: the same base with one added file, from a test stage appended to a copy
-#      of the Dockerfile), the kernel (kernel-export with KERNEL=lts: Alpine's linux-lts)
+#      of the Dockerfile), the kernel (kernel-export with KERNEL=stable: Alpine's linux-stable)
 #      and the initramfs (initramfs-export), all for linux/amd64.
 #   2. Materializes both bases into a test artifacts folder (scripts/materialize): a
 #      full stream, then a delta. The kernel side is the real kernel and initramfs; the
@@ -27,7 +27,7 @@
 # What differs from a PC: the initramfs is the release's with two archives appended,
 # the board keys (/etc/glassine-boot/board.conf: the harness's partition names, which
 # a PC's board doesn't define yet) and the kernel's boot modules (boot's
-# build-boot-modules.sh: Alpine's linux-lts builds its storage and file system drivers
+# build-boot-modules.sh: Alpine's linux-stable builds its storage and file system drivers
 # as modules, and boot's init loads them first). On a PC the loader puts the kernel set
 # together (spec 010); here the test does. The kernel's firmware and microcode travel in
 # its modules tree; the microcode isn't put in front of the initramfs (the loader's
@@ -96,7 +96,7 @@ K=$O/k
 build base-export "type=tar,dest=$O/base1.tar"
 build qtest-second "type=tar,dest=$O/base2.tar"
 # the kernel as the registry gives it (targets/uefi-pc, docs/registry.md): pulled when
-# published under its key, built here otherwise, so an unchanged kernel-lts lock never
+# published under its key, built here otherwise, so an unchanged kernel-stable lock never
 # needs Alpine to still offer a held firmware version
 tick
 "$P/scripts/registry" exports uefi-pc "$O/reg" > "$O/build-kernel-export.log" 2>&1 \
@@ -118,7 +118,7 @@ echo "kernel $REL, initramfs $IRD"
 # --- materialize: the target and placeholder records for what a PC doesn't have ---------
 R=$O/repo; mkdir -p "$R/targets/$DEV"
 ln -s "$P/Dockerfile" "$R/Dockerfile"; ln -s "$P/stages" "$R/stages"
-printf 'format=1\n# test-boot-qemu-x86_64: the generic x86-64 UEFI PC (no boot image, no device tree)\narch=x86_64\nkernel=lts\n' \
+printf 'format=1\n# test-boot-qemu-x86_64: the generic x86-64 UEFI PC (no boot image, no device tree)\narch=x86_64\nkernel=stable\n' \
 	> "$R/targets/$DEV/target"
 DTB=$DEV@0000000000000000 IMG=0000000000000000
 mkdir -p "$K/boot/dtb" "$K/bootimg" "$K/select"
