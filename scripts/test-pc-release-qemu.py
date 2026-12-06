@@ -277,18 +277,21 @@ FIRMWARE_TRIES = 3
 FIRMWARE_STARTED = ('LOADER_START',)
 
 
-def boot_set(args, cw, n, disk, vmlinuz, initrd, cmdline, vars_fd, until=None, then=0, quit=False):
+def boot_set(args, cw, n, disk, vmlinuz, initrd, cmdline, vars_fd, until=None, then=0, quit=False, shot=None):
     """One start of the kernel set; QEMU ends by itself (-no-reboot), or, `then` seconds
     after `until` is on the console, the guest's power button is pressed (QMP), or with
     `quit` QEMU stops at once (a start that ends without any shutdown).
     `vmlinuz` None: from the disk alone, the firmware's boot entry (the loader), on the
     machine the install ran on (the installer harness's devices, so the entry's device
-    path holds); else OVMF starts `vmlinuz` directly (-kernel/-initrd)."""
+    path holds); else OVMF starts `vmlinuz` directly (-kernel/-initrd). `shot`: a file the
+    virtual display is saved to (QMP screendump, a PPM) just before the power button."""
     qmp = cw / f'qmp{n}.sock'
     if vmlinuz is None:
         cmd = args.R.qemu_cmd(args, None, None, vars_fd, [('nvme', disk)], None, None)
         cmd[cmd.index('-m') + 1] = '2048'
         cmd += ['-qmp', f'unix:{qmp},server=on,wait=off']
+        if shot:
+            cmd += ['-vga', 'std']  # the display the screenshot is of (q35's default, said)
     else:
         cmd = ['qemu-system-x86_64', '-machine', 'q35', '-m', '2048', '-smp', '2', '-accel', 'kvm', '-accel', 'tcg',
                '-display', 'none', '-monitor', 'none', '-serial', 'stdio', '-no-reboot',
@@ -296,7 +299,7 @@ def boot_set(args, cw, n, disk, vmlinuz, initrd, cmdline, vars_fd, until=None, t
                '-drive', f'if=pflash,format=raw,unit=1,file={vars_fd}',
                '-kernel', str(vmlinuz), '-initrd', str(initrd), '-append', with_console(cmdline),
                '-drive', f'if=none,id=d0,format=raw,file={disk}', '-device', 'nvme,drive=d0,serial=glassine-ci-0',
-               '-net', 'none', '-qmp', f'unix:{qmp},server=on,wait=off']
+               '-net', 'none', '-qmp', f'unix:{qmp},server=on,wait=off'] + (['-vga', 'std'] if shot else [])
     log = cw / f'boot{n}.log'
     R = args.R
     # OVMF under KVM sometimes starts nothing: the console stops after its first screen
@@ -333,9 +336,13 @@ def boot_set(args, cw, n, disk, vmlinuz, initrd, cmdline, vars_fd, until=None, t
             time.sleep(then)
             s = socket.socket(socket.AF_UNIX)
             s.connect(str(qmp))
-            for m in ({'execute': 'qmp_capabilities'}, {'execute': 'quit' if quit else 'system_powerdown'}):
+            msgs = [{'execute': 'qmp_capabilities'}]
+            if shot:
+                msgs.append({'execute': 'screendump', 'arguments': {'filename': str(shot)}})
+            msgs.append({'execute': 'quit' if quit else 'system_powerdown'})
+            for m in msgs:
                 s.sendall(json.dumps(m).encode() + b'\n')
-                time.sleep(1)
+                time.sleep(3 if m['execute'] == 'screendump' else 1)
             s.close()
         g.p.wait(timeout=args.boot_timeout)
     except Exception as e:
@@ -347,7 +354,7 @@ def boot_set(args, cw, n, disk, vmlinuz, initrd, cmdline, vars_fd, until=None, t
     for x in text.splitlines():
         if any(k in x for k in ('glassine-first-start:', 'glassine-deploy-accept:', 'glassine-boot:', 'glassine-switch:',
                                 'efi: EFI v', 'boot modules:', 'LOADER_START', 'START_KERNEL', 'SECURE_BOOT',
-                                'SPLASH_DRAWN', 'IMAGE_SKIPPED',
+                                'SPLASH_DRAWN', 'IMAGE_SKIPPED', 'qtest-desktop:',
                                 'MESSAGE ', 'PANIC ', 'StartImage', 'glassine-loader-mark:', 'qtest-limit:')):
             print('    ' + x.strip(), flush=True)
     return g.p.returncode, text
@@ -429,6 +436,85 @@ def kernel_state(disk, sysp):
             sh('umount', '/s')
     finally:
         sh('losetup', '-d', l)
+
+
+DESKTOP_SCRIPT = r"""#!/bin/sh
+# test-pc-release-qemu's desktop run (specs/005): markers on the console about the
+# session, from a background job (a local.d script must return)
+setsid sh -c '
+say() { echo "qtest-desktop: $*" > /dev/console; }
+up() { pidof "$1" >/dev/null 2>&1 && echo up || echo down; }
+n=0
+while [ $n -lt 480 ]; do
+    pidof sway-glassine >/dev/null 2>&1 && pidof glassine-setup glassine-shell >/dev/null 2>&1 && break
+    sleep 2; n=$((n + 2))
+done
+# the picture settles; the session has run long enough for the health check
+sleep 30
+say "session after $n s: sway=$(up sway-glassine) swayd=$(up glassine-swayd) setup=$(up glassine-setup) shell=$(up glassine-shell) panel-daemon=$(up glassine-epdd-desktop)"
+say "display.conf: $(grep -h "^kind=" /etc/glassine/display.conf 2>/dev/null | tail -n 1)"
+for f in sway.log glassine-session.log seatd.log; do
+    tail -n 12 /var/log/$f 2>/dev/null | cut -c1-200 | while read -r l; do say "$f: $l"; done
+done
+say "dri: $(ls /dev/dri 2>/dev/null | tr "\n" " ") users: $(id user 2>/dev/null | cut -c1-120) $(grep -c . /etc/passwd) passwd lines"
+say "renderer fallback: $(cat /run/glassine/gpu-fallback 2>/dev/null || echo none)"
+GLASSINE_HEALTH_MIN_AGE=20 sh /etc/glassine-bootimg/health.d/40-glassine-desktop > /tmp/qt-health 2>&1
+say "health: exit $? $(head -n 1 /tmp/qt-health)"
+say "wayland socket: $(ls /run/user/*/wayland-* 2>/dev/null | head -n 1)"
+say "done"
+' </dev/null >/dev/null 2>&1 &
+"""
+
+
+def ppm_png(ppm: Path, png: Path):
+    """A QEMU screendump (P6) as a PNG, and how much of it is not its commonest colour:
+    (width, height, colours, fraction not the commonest colour)."""
+    import collections, struct, zlib
+    b = ppm.read_bytes()
+    parts = b.split(None, 4)
+    assert parts[0] == b'P6', 'not a P6 PPM'
+    w, h = int(parts[1]), int(parts[2])
+    data = b[len(b) - w * h * 3:]
+    rows = [b'\0' + data[y * w * 3:(y + 1) * w * 3] for y in range(h)]
+    def chunk(t, d):
+        c = struct.pack('>I', len(d)) + t + d
+        return c + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    png.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                    + chunk(b'IDAT', zlib.compress(b''.join(rows), 6)) + chunk(b'IEND', b''))
+    cnt = collections.Counter(data[i:i + 3] for i in range(0, len(data), 3))
+    top = cnt.most_common(1)[0][1]
+    return w, h, len(cnt), 1 - top / (w * h)
+
+
+def desktop_run(args, cw, disk, datap, dep, vm, ir, cmdline, vars_fd, kid, direct):
+    """The desktop (spec 005 FR-009): the installed system started again with a marker
+    script in its upper layer and a virtual display; the session's compositor, the first-run
+    setup (a fresh install has no account), the health check, no panel daemon, and a
+    screenshot of the display that is not blank."""
+    upper(disk, datap, dep, {'etc/local.d/qtest-desktop.start': (DESKTOP_SCRIPT.encode(), 0o755),
+                             'etc/runlevels/default/local': ('->', '/etc/init.d/local')})
+    ppm = cw / 'desktop.ppm'
+    try:
+        rc, text = boot_set(args, cw, 'desktop', disk, vm, ir, cmdline, vars_fd, until='qtest-desktop: done', then=3, shot=ppm)
+    finally:
+        upper(disk, datap, dep, drop=('etc/local.d/qtest-desktop.start',))
+    marks = [x.split('qtest-desktop:', 1)[1].strip() for x in text.splitlines() if 'qtest-desktop:' in x]
+    for m in marks:
+        print('    desktop: ' + m, flush=True)
+    sess = next((m for m in marks if m.startswith('session after')), '')
+    res('qtest-desktop: done' in text, 'desktop boot: the marker script ran to its end (a hang times out before)')
+    res('sway=up' in sess and 'swayd=up' in sess, f'desktop boot: the compositor and the window model are running ({sess})')
+    res('setup=up' in sess or 'shell=up' in sess, 'desktop boot: the first-run setup (or the shell) is running')
+    res('panel-daemon=down' in sess, 'desktop boot: no panel daemon runs')
+    res(any(m.startswith('display.conf: kind=drm') for m in marks), 'desktop boot: the session reads kind=drm from the device stage')
+    res(any(m.startswith('health: exit 0') for m in marks), 'desktop boot: the deployment health check passes (the session up and stable)')
+    res(any(m.startswith('wayland socket: /run/user/') for m in marks), 'desktop boot: the session has its Wayland socket')
+    try:
+        w, h, ncol, frac = ppm_png(ppm, cw / 'desktop.png')
+        print(f'    desktop screenshot: {w}x{h}, {ncol} colours, {frac * 100:.1f} % of it not the commonest colour (desktop.png)', flush=True)
+        res(ncol >= 4 and frac > 0.002, 'desktop boot: the screenshot of the virtual display is not blank')
+    except (OSError, AssertionError, ValueError, IndexError) as e:
+        res(False, f'desktop boot: no screenshot of the virtual display ({e})')
 
 
 def limit_run(args, cw, disk, bootp, sysp, datap, dep, kid, vars_fd):
@@ -634,6 +720,8 @@ def main():
     res(f'deployment {dep}' in text and 'switch_root' in text, f'boot 2: the initramfs started deployment {dep}')
     res(rc == 0, f'boot 2: powered off by its power button (qemu exit {rc})')
     disk_check(2, disk, by, base_id, krel, dep)
+    if os.environ.get('QTEST_DESKTOP', '1') != '0':
+        desktop_run(args, cw, disk, datap, dep, vm, ir, cmdline, vars_fd, kid, direct)
     if not direct:
         # the unmarked count: the accepted start is marked healthy in the loader record
         # (boot's glassine-loader-mark, 010 FR-023); unmarked, the loader would start

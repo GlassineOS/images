@@ -1,0 +1,16 @@
+# The desktop, on any display: the compositor (sway-glassine draws on an e-ink panel's
+# daemon or on a display the kernel drives), the on-screen keyboard with its English
+# suggestions and handwriting (and the handwriting samples app that teaches it), the
+# desktop (shell, Home screen, settings, first-run setup, sway session) and its terminal;
+# the person's calendars and contacts (GlassineOS/pim: the store, the account service the
+# session starts, the sync, gnome-keyring for its secrets). Which display the session
+# draws on is the device's stage's to say (/etc/glassine/display.conf, spec 005).
+foot
+glassine-handwriting
+glassine-handwriting-model
+glassine-handwriting-samples
+glassine-home
+glassine-pim
+glassine-shell
+sway-glassine
+wvkbd-glassine

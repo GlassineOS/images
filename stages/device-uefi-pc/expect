@@ -11,3 +11,5 @@
 # the description's keep_updates as the build derived it (scripts/keep-updates.sh): a
 # change in devices/uefi-pc.toml shows here first
 /etc/glassine/deploy.conf KEEP_UPDATES=4
+# the desktop draws on a display the kernel drives (spec 005, GlassineOS/shell spec 016)
+/etc/glassine/display.conf kind=drm

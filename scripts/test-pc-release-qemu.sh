@@ -13,6 +13,9 @@
 #
 # Without RELEASE_DIR, scripts/pc-release makes one first (in the test's artifacts).
 #
+# After the first two starts, a third (the desktop, specs/005) starts the installed system with a
+# marker script and a virtual display, and saves a screenshot of it (desktop.png, an artifact).
+#
 # What differs from a PC: the set's command line gets console=ttyS0 loglevel=7 on the
 # installed disk (its check line and the loader record's sum made again), so Linux
 # reaches the serial log. QTEST_DIRECT_KERNEL=1 starts the set with -kernel/-initrd
@@ -83,7 +86,7 @@ python3 /s/test-pc-release-qemu.py --installer /i --binary /i/target/release/gla
 	--work /o/work --cache /o/cache
 ' 2>&1 | tee "$O/qemu.log" || :
 grep -q '^test-pc-release-qemu: 0 failed' "$O/qemu.log" || rc=1
-cp "$O"/work/*.log "$O/" 2>/dev/null || :
+cp "$O"/work/*.log "$O"/work/*.png "$O/" 2>/dev/null || :
 pass=$(grep -c '^QTEST ok' "$O/qemu.log" || :)
 echo "test-pc-release-qemu: guest $pass ok$( [ $rc = 0 ] || echo ', FAILED'); host checks $( [ $fail = 0 ] && echo passed || echo FAILED)"
 [ $rc = 0 ] && [ $fail = 0 ]
