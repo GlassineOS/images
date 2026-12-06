@@ -9,6 +9,7 @@
 #   glassine-drive inspect [OPTION...] this PC as the installer sees it (read only)
 #   glassine-drive plan [OPTION...]    the installer's plan for this PC (read only)
 #   glassine-drive install [OPTION...] install the drive's release on this PC
+#   glassine-drive live                start the desktop (the first console does, after its questions)
 #
 # OPTIONs go to glassine-install (--choice K=V, ...); what to install on, what to keep and
 # how is the installer's to ask and to refuse. plan and install add --developer (the drive
@@ -17,8 +18,8 @@
 # the OPTIONs give them. install mounts the data partition read-write for the command
 # only, for the installer's record and backup (records/<time>/), and asks for the
 # installer's confirmation.
-# Internal: start (the OpenRC service: the test hook), welcome (the first console), ask
-# (the first console's questions, before the greeting).
+# Internal: start (the OpenRC service: the test hooks), welcome (the second console), ask
+# (the first console's questions), live (the live session: specs/004 FR-006a, FR-007a).
 set -u
 R=/run/glassine-drive
 D=$R/data
@@ -179,6 +180,18 @@ cmd_status() {
 # disk it runs from and refuses a plan onto it, sets the language and keyboard without
 # asking, installs on the disk (the session adding --developer), answering the
 # confirmation itself, and powers the machine off.
+# own_checks: the installer names the drive as the disk it runs from and refuses a plan onto it
+own_checks() {
+	efivars
+	"$B" inspect --pc > "$R/inspect.txt" 2>&1
+	own=$(sed -n 's/^disk \([0-9]*\):.*(the installer runs from it, told by its \([a-z-]*\)).*/\1 \2/p' "$R/inspect.txt")
+	say "test hook: the installer runs from disk: ${own:-none}"
+	if [ -n "$own" ]; then
+		rc=0; "$B" plan --dry-run --pc --release "$REL/release.json" --developer --choice "target-disk=disk${own% *}" > "$R/plan-own.txt" 2>&1 || rc=$?
+		say "test hook: a plan onto the drive: exit $rc: $(grep -m1 'runs from' "$R/plan-own.txt")"
+	fi
+}
+
 test_hook() {
 	exec > /dev/console 2>&1
 	s=$1
@@ -202,14 +215,7 @@ test_hook() {
 	say "test hook: the session's keymap: $(gs_keymap "${tk:-en-us}" 2>/dev/null) $([ -r "$(gs_keymap "${tk:-en-us}" 2>/dev/null)" ] && echo present || echo missing)"
 	rc=0; "$0" welcome > "$R/welcome.txt" 2>&1 || rc=$?
 	say "test hook: welcome: exit $rc: $(grep -c "$(sess release)" "$R/welcome.txt") line(s) name the release"
-	efivars
-	"$B" inspect --pc > "$R/inspect.txt" 2>&1
-	own=$(sed -n 's/^disk \([0-9]*\):.*(the installer runs from it, told by its \([a-z-]*\)).*/\1 \2/p' "$R/inspect.txt")
-	say "test hook: the installer runs from disk: ${own:-none}"
-	if [ -n "$own" ]; then
-		rc=0; "$B" plan --dry-run --pc --release "$REL/release.json" --developer --choice "target-disk=disk${own% *}" > "$R/plan-own.txt" 2>&1 || rc=$?
-		say "test hook: a plan onto the drive: exit $rc: $(grep -m1 'runs from' "$R/plan-own.txt")"
-	fi
+	own_checks
 	rc=0; n=$(disk_of_serial "$s") || rc=$?
 	if [ $rc != 0 ]; then say "test hook: no single disk $s (exit $rc)"; else
 		# the plan with what the session adds (--developer, the settings), the install
@@ -226,13 +232,124 @@ test_hook() {
 	poweroff
 }
 
+# ---- the live session (FR-006a, FR-007a) ------------------------------------------------
+# keyboard layout ids of the installer's list -> xkb layouts
+xkb_of() { case $1 in en-us) echo us ;; en-gb) echo gb ;; *) echo "$1" ;; esac; }
+LIVE_USER=live
+
+# live: the temporary account (in memory), the helper's configuration, the switch that keeps the
+# first-run setup away, the session's language and keyboard, the installer's window as the
+# session's first window; then the desktop session. Does nothing twice.
+cmd_live() {
+	[ -e "$R/live.started" ] && return 0
+	: > "$R/live.started"
+	l=$(setting language) k=$(setting keyboard)
+	l=${l:-en-us} k=${k:-en-us}
+	u=$LIVE_USER h=/home/$LIVE_USER
+	# every other desktop account the base might have is out of the way: the first one is the desktop's
+	adduser -D -s /bin/sh -h "$h" -g "Live session" "$u" 2>/dev/null || say "the live account couldn't be made"
+	for g in input video audio aid_inet aid_net_raw desktop; do
+		grep -q "^$g:" /etc/group && addgroup "$u" "$g" 2>/dev/null
+	done
+	[ -d /etc/skel ] && cp -a /etc/skel/. "$h"/ 2>/dev/null
+	mkdir -p "$h/.config/glassine/sway.d"
+	xkb=$(xkb_of "$k")
+	echo "$xkb" > "$h/.config/glassine/kbd-layout"
+	# the window: the session's first window, filling the display; the desktop's own app list
+	# has it too (the package's desktop entry)
+	{
+		echo '# the installer drive (images spec 004 FR-007a)'
+		echo 'for_window [app_id="org.glassine.Installer"] fullscreen enable'
+		echo 'exec /usr/lib/glassine-drive-window'
+	} > "$h/.config/glassine/sway.d/90-installer-window.conf"
+	chown -R "$u:$u" "$h"
+	chmod 750 "$h"
+	if lv=$(gs_lang "$l"); then
+		printf 'export LANG=%s\n' "$lv" > /etc/profile.d/glassine-locale.sh
+	fi
+	mkdir -p /run/glassine
+	: > /run/glassine/no-setup
+	# the window's helper: what it installs and where its records go; read-write only for a run
+	mkdir -p /etc/glassine-installer /etc/doas.d
+	{
+		echo "installer=$B"
+		echo "description=$DESC"
+		echo "release_dir=$REL"
+		echo "records=$D/records"
+		echo "remount=$D"
+		echo "settings=$R/settings"
+		echo "state=/run/glassine-installer"
+		echo "developer=yes"
+	} > /etc/glassine-installer/helper.conf
+	echo "permit nopass $u as root cmd /usr/sbin/glassine-install-helper" > /etc/doas.d/glassine-installer.conf
+	grep -q 'doas.d' /etc/doas.conf 2>/dev/null || echo "permit nopass $u as root cmd /usr/sbin/glassine-install-helper" >> /etc/doas.conf
+	say "the live session for $u: language $l, keyboard $k ($xkb); starting the desktop"
+	rc-service glassine-session start >/dev/null 2>&1 || say "the desktop session didn't start"
+}
+
+# window_hook SERIAL: the test hook word glassine.drive.test=window:SERIAL (FR-012): the live
+# session as a person starts it, the language and keyboard from glassine.drive.test.settings,
+# and in the window the installer's screens pressed by their controls (steps-install.json: its
+# @DISK@ is the installer's index of the disk with SERIAL) up to the confirm, which starts the
+# install. Each marker goes to the console; the test reads them and takes the screenshots.
+window_hook() {
+	exec > /dev/console 2>&1
+	s=$1
+	case $s in glassine-ci-*) ;; *) say "test hook: '$s' is not a test disk: nothing done"; return 0 ;; esac
+	tl=${2%%,*} tk=${2#*,}
+	"$0" settings "${tl:-en-us}" "${tk:-en-us}" > "$R/settings.txt" 2>&1
+	say "test hook: settings ${tl:-en-us} ${tk:-en-us}: $(cat "$R/settings.txt")"
+	own_checks
+	n=$(disk_of_serial "$s") || { say "test hook: no single disk $s"; return 0; }
+	say "test hook: the disk with serial $s is disk $n"
+	mkdir -p "$R/test"
+	sed "s/@DISK@/disk$n/g" /usr/share/glassine-drive/steps-install.json > "$R/test/steps.json"
+	[ "${3:-}" = kill ] && : > "$R/test/kill-window"
+	cmd_live
+	# the desktop's markers
+	i=0
+	while [ $i -lt 600 ]; do
+		[ -n "$(pidof glassine-shell 2>/dev/null)" ] && [ -n "$(pidof sway-glassine 2>/dev/null)" ] && break
+		sleep 1; i=$((i + 1))
+	done
+	say "test hook: the desktop is up: sway $(pidof sway-glassine | wc -w), shell $(pidof glassine-shell | wc -w), user $(ps -o user= -p "$(pidof sway-glassine | cut -d' ' -f1)" 2>/dev/null)"
+	say "test hook: the desktop's keyboard layout: $(cat /home/$LIVE_USER/.config/glassine/kbd-layout)"
+	say "test hook: the first-run setup ran: $([ -e /run/glassine-setup.active ] && echo yes || echo no)"
+	tail -n +1 -F "/tmp/glassine-window.log" 2>/dev/null | while read -r line; do echo "window: $line"; done &
+	i=0
+	while [ $i -lt 900 ] && ! grep -q '^window: steps: done\|FAILED' "/tmp/glassine-window.log" 2>/dev/null; do sleep 1; i=$((i + 1)); done
+	say "test hook: window steps finished after $i s"
+	if [ -e "$R/test/kill-window" ]; then
+		# the install runs as the session's own process: the window's end doesn't stop it (Scenario 3)
+		j=0
+		while [ $j -lt 120 ] && ! [ -s /run/glassine-installer/events.log ]; do sleep 1; j=$((j + 1)); done
+		pkill -f glassine-install-window
+		say "test hook: the window was killed (the install running)"
+	fi
+	j=0
+	while [ $j -lt 3000 ] && ! [ -s /run/glassine-installer/ended.json ]; do sleep 2; j=$((j + 2)); done
+	say "test hook: the install ended: $(cat /run/glassine-installer/ended.json 2>/dev/null)"
+	rec=$(ls -d $D/records/*/ 2>/dev/null | tail -n 1)
+	say "test hook: the record: ${rec:-none}"
+	sync
+	sleep 5
+	poweroff
+}
+
 cmd_start() {
 	ts=''
 	for w in $(cat /proc/cmdline); do
 		case $w in glassine.drive.test.settings=*) ts=${w#glassine.drive.test.settings=} ;; esac
 	done
+	tk=''
 	for w in $(cat /proc/cmdline); do
-		case $w in glassine.drive.test=install:*) test_hook "${w#glassine.drive.test=install:}" "$ts" < /dev/null & ;; esac
+		case $w in glassine.drive.test.kill=window) tk=kill ;; esac
+	done
+	for w in $(cat /proc/cmdline); do
+		case $w in
+		glassine.drive.test=install:*) test_hook "${w#glassine.drive.test=install:}" "$ts" < /dev/null & ;;
+		glassine.drive.test=window:*) window_hook "${w#glassine.drive.test=window:}" "$ts" "$tk" < /dev/null & ;;
+		esac
 	done
 	return 0
 }
@@ -272,5 +389,6 @@ ask) [ -f "$R/settings" ] || cmd_settings ;;
 install) cmd_install "$@" ;;
 start) cmd_start ;;
 welcome) cmd_welcome ;;
+live) cmd_live ;;
 *) sed -n 's/^#   //p' "$0" >&2; exit 2 ;;
 esac

@@ -10,10 +10,13 @@
 #   2. find the data partition by its file system's UUID (glassine.drive=UUID=...) and
 #      mount it read-only;
 #   3. the release's pool image through a read-only loop device, mounted read-only;
-#   4. the root: an overlay of the pool's base with an upper layer in memory, the pool's
-#      modules (and their firmware) bound read-only;
+#   4. the root: an overlay of the pool's base, the live layer above it (the installer's window
+#      and what it needs: FR-005a) and an upper layer in memory, the pool's modules (and
+#      their firmware) bound read-only;
 #   5. in the memory layer: every glassine-* OpenRC service out of the runlevels but the
-#      kept ones, the session's service and commands in, the first console logged in;
+#      kept ones (the desktop session is started after the first console's questions), the
+#      session's service and commands in, the first console logged in, the second with
+#      the greeting;
 #   6. switch_root.
 #
 # Nothing here writes to a disk. A failure prints why and stays in a shell on the
@@ -77,7 +80,13 @@ krel=$(uname -r)
 # 4. the root
 mount -t tmpfs -o mode=0755 tmpfs /mem || fail "no memory layer"
 mkdir -p /mem/upper /mem/work
-mount -t overlay overlay -o "lowerdir=/pool/bases/$base,upperdir=/mem/upper,workdir=/mem/work" $NEW \
+lower=/pool/bases/$base
+if [ -d "$D/live/layer" ]; then
+	lower="$D/live/layer:$lower"
+else
+	say "the drive has no live layer (no desktop window)"
+fi
+mount -t overlay overlay -o "lowerdir=$lower,upperdir=/mem/upper,workdir=/mem/work" $NEW \
 	|| fail "the overlay root didn't mount"
 if [ -d "/pool/modules/$krel" ]; then
 	mkdir -p "$NEW/lib/modules/$krel"
@@ -95,16 +104,21 @@ S=/lib/glassine-drive
 for rl in "$NEW"/etc/runlevels/*/; do
 	for s in "$rl"glassine-*; do
 		[ -e "$s" ] || [ -L "$s" ] || continue
+		# glassine-session: started by the first console after its questions (glassine-drive live)
 		case ${s##*/} in glassine-font-cache) ;; *) rm -f "$s" ;; esac
 	done
 done
 install -m 0755 $S/glassine-drive "$NEW/usr/sbin/glassine-drive"
 install -m 0755 $S/glassine-drive.initd "$NEW/etc/init.d/glassine-drive"
 install -m 0755 $S/session-shell "$NEW/usr/lib/glassine-drive-shell"
+install -m 0755 $S/session-shell2 "$NEW/usr/lib/glassine-drive-shell2"
+install -m 0755 $S/session-window "$NEW/usr/lib/glassine-drive-window"
+install -D -m 0644 $S/steps-install.json "$NEW/usr/share/glassine-drive/steps-install.json"
 mkdir -p "$NEW/etc/runlevels/default"
 ln -sf /etc/init.d/glassine-drive "$NEW/etc/runlevels/default/glassine-drive"
-# the first console logs in by itself; no soft restart in a session
+# the first and the second console log in by themselves; no soft restart in a session
 sed -i -e 's|^tty1::respawn:.*|tty1::respawn:/sbin/getty -n -l /usr/lib/glassine-drive-shell 38400 tty1|' \
+	-e 's|^tty2::respawn:.*|tty2::respawn:/sbin/getty -n -l /usr/lib/glassine-drive-shell2 38400 tty2|' \
 	-e '/^::restart:/d' "$NEW/etc/inittab"
 echo glassine-drive > "$NEW/etc/hostname"
 # the base's fstab makes / a read-only bind (a deployment's lock); the session's root

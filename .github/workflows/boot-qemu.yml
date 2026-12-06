@@ -119,7 +119,18 @@ jobs:
       - name: the drive's session installs on a blank virtual PC, which starts it
         env:
           INSTALLER_CHECKOUT: .out/test-pc-release-qemu/installer
-        run: sh scripts/test-installer-drive-qemu.sh --drive "$(ls "$RUNNER_TEMP"/installer-drive/glassine-drive-*.img)"
+        run: sh scripts/test-installer-drive-qemu.sh --mode window --drive "$(ls "$RUNNER_TEMP"/installer-drive/glassine-drive-*.img)"
+      - name: the window is killed while the install writes
+        env:
+          INSTALLER_CHECKOUT: .out/test-pc-release-qemu/installer
+        run: sh scripts/test-installer-drive-qemu.sh --mode window-kill --drive "$(ls "$RUNNER_TEMP"/installer-drive/glassine-drive-*.img)"
+      - name: the screenshots of the drive's session
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-drive-shots
+          path: .out/test-installer-drive-qemu/shots
+          if-no-files-found: ignore
       - name: the drive compressed, for the publish job (main only)
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: |

@@ -30,9 +30,18 @@ console on an installed set, a start of it, the disk's checks):
      deployment's /etc has the de console keymap and LANG=de_DE.UTF-8, and the record is
      gone from the boot partition afterwards.
 
+With --mode window (the default) the hook is glassine.drive.test=window:<serial> and the session
+is the live desktop: the checks are those of images spec 004 FR-011: the desktop and the
+installer's window (the user, the keyboard layout, no first-run setup, screenshots of the virtual
+display that are not blank), the installer's screens pressed through to the install, the install
+(the session's own process), then the installed disk's two starts and its first-run setup on
+the screen. --mode window-kill kills the window while the install writes and expects it to end
+complete anyway (Scenario 3). --mode install is the console hook of the second console
+(the checks of the console path). Screenshots go to the work folder (*.png).
+
 Every result is a line "QTEST ok|FAIL ..."; exit 0 when none failed.
 """
-import argparse, hashlib, importlib.util, json, os, re, shutil, subprocess, sys, time
+import argparse, hashlib, importlib.util, json, os, re, shutil, socket, struct, subprocess, sys, time, zlib
 from pathlib import Path
 
 GIB = 1 << 30
@@ -47,6 +56,56 @@ def load(path, name):
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
+
+
+def qmp_shot(sock, ppm):
+    """The virtual display saved as a PPM (QMP screendump)."""
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(30)
+    s.connect(str(sock))
+    f = s.makefile('rw')
+    f.readline()
+    for m in ({'execute': 'qmp_capabilities'}, {'execute': 'screendump', 'arguments': {'filename': str(ppm)}}):
+        f.write(json.dumps(m) + '\n')
+        f.flush()
+        f.readline()
+    s.close()
+
+
+def ppm_png(ppm, png):
+    """Converts a P6 PPM to a PNG; returns (width, height, the share of pixels that aren't the most
+    common colour): the screenshot's blankness."""
+    d = Path(ppm).read_bytes()
+    m = re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\s', d)
+    if not m:
+        return 0, 0, 0.0
+    w, h = int(m.group(1)), int(m.group(2))
+    px = d[m.end():m.end() + w * h * 3]
+    cols = {}
+    step = max(1, (w * h) // 40000)
+    for i in range(0, w * h, step):
+        c = px[i * 3:i * 3 + 3]
+        cols[c] = cols.get(c, 0) + 1
+    other = 1 - max(cols.values()) / sum(cols.values())
+    raw = b''.join(b'\0' + px[y * w * 3:(y + 1) * w * 3] for y in range(h))
+    def chunk(t, b):
+        return struct.pack('>I', len(b)) + t + b + struct.pack('>I', zlib.crc32(t + b))
+    Path(png).write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                         + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
+    Path(ppm).unlink()
+    return w, h, other
+
+
+def shot(T, sock, cw, name, why):
+    """A screenshot of the virtual display: saved as NAME.png in the work folder, which must not
+    be blank (at least 1 % of its pixels other than the commonest colour)."""
+    ppm = cw / f'{name}.ppm'
+    try:
+        qmp_shot(sock, ppm)
+        w, h, other = ppm_png(ppm, cw / f'{name}.png')
+    except Exception as e:  # the display, the socket: a failed shot is a failed check
+        return T.res(False, f'screenshot {name} ({why}): {e}')
+    return T.res(w >= 640 and h >= 480 and other >= 0.01, f'screenshot {name}.png ({why}): {w}x{h}, {other * 100:.1f} % of the pixels are not the background')
 
 
 def range_sha(p, off, size):
@@ -67,6 +126,7 @@ def main():
     ap = argparse.ArgumentParser()
     for a in ('installer', 'drive', 'work'):
         ap.add_argument('--' + a, type=Path, required=True)
+    ap.add_argument('--mode', choices=('window', 'window-kill', 'install'), default='window')
     ap.add_argument('--boot-timeout', type=int, default=900)
     ap.add_argument('--session-timeout', type=int, default=int(os.environ.get('QTEST_SESSION_TIMEOUT', 5400)))
     ap.add_argument('--firmware-timeout', type=int, default=int(os.environ.get('QTEST_FIRMWARE_TIMEOUT', 600)))
@@ -113,7 +173,10 @@ def main():
     res('glassine.drive.test=' not in cmd0, 'the drive as made carries no test hook')
     res(f'glassine.img={sid}' in cmd0.split() and 'glassine.system=PARTUUID=00000000-0000-0000-0000-000000000000' in cmd0.split(),
         f'the session\'s command line: {cmd0}')
-    hook = T.with_console(cmd0) + f' glassine.drive.test=install:{TEST_SERIAL} glassine.drive.test.settings={LANGUAGE},{KEYBOARD}'
+    hookword = 'install' if args.mode == 'install' else 'window'
+    hook = T.with_console(cmd0) + f' glassine.drive.test={hookword}:{TEST_SERIAL} glassine.drive.test.settings={LANGUAGE},{KEYBOARD}'
+    if args.mode == 'window-kill':
+        hook += ' glassine.drive.test.kill=window'
     (cw / 'set.rec').write_bytes(T.record_text([(k, hook if k == 'cmdline' else v) for k, v in lines]))
     R.run('mcopy', '-o', '-i', img, cw / 'set.rec', f'::/glassine/recovery/{sid}/set.rec')
     esp_before = range_sha(drive, eoff, esize)
@@ -123,7 +186,9 @@ def main():
     vars_fd = cw / 'OVMF_VARS.fd'
     shutil.copyfile(args.ovmf_vars, vars_fd)
     cmd = R.qemu_cmd(args, None, None, vars_fd, [('nvme', disk)], drive, None)
-    cmd[cmd.index('-m') + 1] = '3072'
+    cmd[cmd.index('-m') + 1] = '4096'
+    qsock = cw / 'qmp-session.sock'
+    cmd += ['-qmp', f'unix:{qsock},server=on,wait=off', '-vga', 'std']
     # OVMF under KVM sometimes finds no file system on the emulated USB stick at its
     # first look ("failed to load ... Not Found", then "No bootable option"), or starts
     # nothing at all: a start that doesn't reach the loader is tried again, then with the
@@ -149,9 +214,26 @@ def main():
                 if n < len(tries):
                     continue
                 raise RuntimeError('the firmware didn\'t start the loader')
-            g.until(('test hook: install on disk', 'test hook: no single disk', 'not a test disk',
-                     "the session can't start", 'NOTHING_STARTED', 'Kernel panic'), args.session_timeout)
-            g.stop(300)
+            fatal = ('test hook: no single disk', 'not a test disk', "the session can't start", 'NOTHING_STARTED', 'Kernel panic')
+            if args.mode == 'install':
+                g.until(('test hook: install on disk',) + fatal, args.session_timeout)
+            else:
+                # the desktop and the window, shot at the markers the hook and the window print
+                for marker, name, why, wait in (
+                        ('test hook: the desktop is up', 'session-desktop', 'the live desktop', 12),
+                        ('step 2/', 'session-start', 'the installer\'s start screen in the window', 1),
+                        ('step 7/', 'session-plan', 'the plan screen', 1),
+                        ('step 11/', 'session-confirm', 'the confirm screen', 1),
+                        ('steps: done', 'session-install', 'the install running', 8)):
+                    got = g.until((marker,) + fatal + ('FAILED',), args.session_timeout)
+                    if marker not in got[-1]:
+                        break
+                    time.sleep(wait)
+                    shot(T, qsock, cw, name, why)
+                got = g.until(('test hook: the install ended',) + fatal, args.session_timeout)
+                time.sleep(2)
+                shot(T, qsock, cw, 'session-done', 'the end of the install in the window')
+            g.stop(600)
         except RuntimeError as e:
             print(f'  the session: {e}', flush=True)
             g.p.kill()
@@ -172,25 +254,44 @@ def main():
     failed = sorted(set(re.findall(r'ERROR: (\S+) failed to start', text)))
     print(f'QTEST info services that failed to start in the session: {failed or "none"}', flush=True)
     res(not {'machine-id', 'dbus', 'bootmisc'} & set(failed), f'the session\'s machine id, dbus and bootmisc started ({failed})')
-    res('test hook: the first console\'s inittab line: yes' in text, 'the first console logs in to the drive\'s shell (inittab)')
-    m0 = re.search(r'test hook: a shell on the first console: (\S+) \(cursor (\S*)\)', text)
-    res(m0 is not None and m0.group(1) != 'none' and m0.group(2) == '1', f'a shell on the first console, the cursor on ({m0.group(0) if m0 else "none"})')
-    ms = re.search(r'test hook: settings (\S+) (\S+): exit (\d+)', text)
-    res(ms is not None and ms.groups() == (LANGUAGE, KEYBOARD, '0'), f'the session takes the language and keyboard without asking ({ms.group(0) if ms else "none"})')
-    mk = re.search(r'test hook: the session\'s keymap: (\S+) (\S+)', text)
-    res(mk is not None and mk.group(2) == 'present' and f'/{KEYBOARD}.bmap.gz' in mk.group(1), f'the session has the console keymap ({mk.group(0) if mk else "none"})')
-    mw = re.search(r'test hook: welcome: exit (\d+): (\d+) line', text)
-    res(mw is not None and mw.group(1) == '0' and mw.group(2) != '0', f'the greeting names the release ({mw.group(0) if mw else "none"})')
-    mp = re.search(r'test hook: glassine-drive plan onto disk (\d+): exit (\d+)', text)
-    res(mp is not None and mp.group(2) == '0', f'glassine-drive plan onto the NVMe disk ({mp.group(0) if mp else "none"})')
-    mc = re.search(r'test hook: the plan\'s settings: (.*)', text)
-    res(mc is not None and f'language = {LANGUAGE};' in mc.group(1) and f'keyboard = {KEYBOARD};' in mc.group(1),
-        f'glassine-drive plan gives the installer the session\'s language and keyboard ({mc.group(0) if mc else "none"})')
+    if args.mode == 'install':
+        res('test hook: the first console\'s inittab line: yes' in text, 'the first console logs in to the drive\'s shell (inittab)')
+        m0 = re.search(r'test hook: a shell on the first console: (\S+) \(cursor (\S*)\)', text)
+        res(m0 is not None and m0.group(1) != 'none' and m0.group(2) == '1', f'a shell on the first console, the cursor on ({m0.group(0) if m0 else "none"})')
+        ms = re.search(r'test hook: settings (\S+) (\S+): exit (\d+)', text)
+        res(ms is not None and ms.groups() == (LANGUAGE, KEYBOARD, '0'), f'the session takes the language and keyboard without asking ({ms.group(0) if ms else "none"})')
+        mk = re.search(r'test hook: the session\'s keymap: (\S+) (\S+)', text)
+        res(mk is not None and mk.group(2) == 'present' and f'/{KEYBOARD}.bmap.gz' in mk.group(1), f'the session has the console keymap ({mk.group(0) if mk else "none"})')
+        mw = re.search(r'test hook: welcome: exit (\d+): (\d+) line', text)
+        res(mw is not None and mw.group(1) == '0' and mw.group(2) != '0', f'the greeting names the release ({mw.group(0) if mw else "none"})')
+        mp = re.search(r'test hook: glassine-drive plan onto disk (\d+): exit (\d+)', text)
+        res(mp is not None and mp.group(2) == '0', f'glassine-drive plan onto the NVMe disk ({mp.group(0) if mp else "none"})')
+        mc = re.search(r'test hook: the plan\'s settings: (.*)', text)
+        res(mc is not None and f'language = {LANGUAGE};' in mc.group(1) and f'keyboard = {KEYBOARD};' in mc.group(1),
+            f'glassine-drive plan gives the installer the session\'s language and keyboard ({mc.group(0) if mc else "none"})')
+    else:
+        mt = re.search(r'test hook: settings (\S+) (\S+): ', text)
+        res(mt is not None and mt.groups() == (LANGUAGE, KEYBOARD), f'the session takes the language and keyboard without asking ({mt.group(0) if mt else "none"})')
+        md = re.search(r'test hook: the desktop is up: sway (\d+), shell (\d+), user (\S*)', text)
+        res(md is not None and md.group(1) != '0' and md.group(2) != '0' and md.group(3) == 'live', f'the live desktop is up: the compositor and the shell run for the live user ({md.group(0) if md else "none"})')
+        mk = re.search(r'test hook: the desktop\'s keyboard layout: (\S+)', text)
+        res(mk is not None and mk.group(1) == KEYBOARD, f'the desktop\'s keyboard layout is the chosen one ({mk.group(0) if mk else "none"})')
+        res('test hook: the first-run setup ran: no' in text, 'the first-run setup did not run in the live session')
+        res('window: steps: done' in text and 'FAILED' not in text, 'the installer\'s screens were pressed through to the install (every step ok)')
+        for sc in ('start', 'reach', 'check', 'plan', 'confirm'):
+            res(f'(screen {sc})' in text, f'the window showed the {sc} screen')
+        res('window: not followed' not in text, 'the window followed no link out of the installer\'s own pages')
+        me = re.search(r'test hook: the install ended: (.*)', text)
+        res(me is not None and '"outcome": "complete"' in me.group(1), f'the install, run by the session, ended complete ({me.group(1)[:120] if me else "none"})')
+        if args.mode == 'window-kill':
+            res('test hook: the window was killed' in text, 'the window was killed while the install ran, and the install ended complete anyway')
+        m3 = re.match(r'(.*)(0)', 'install ended 0') if me is not None and '"outcome": "complete"' in me.group(1) else None
     m = re.search(r'test hook: the installer runs from disk: (\d+) (\S+)', text)
     res(m is not None and m.group(2) == 'executable', f'the installer names the drive as the disk it runs from ({m.group(0) if m else "none"})')
     m2 = re.search(r'test hook: a plan onto the drive: exit (\d+): (.*)', text)
     res(m2 is not None and m2.group(1) != '0' and 'runs from' in m2.group(2), f'a plan onto the drive is refused ({m2.group(0) if m2 else "none"})')
-    m3 = re.search(r'test hook: install on disk (\d+): exit (\d+)', text)
+    if args.mode == 'install':
+        m3 = re.search(r'test hook: install on disk (\d+): exit (\d+)', text)
     res(m3 is not None and m3.group(2) == '0', f'the session installed on the NVMe disk ({m3.group(0) if m3 else "no install"})')
 
     # 2. the drive afterwards
@@ -233,7 +334,12 @@ def main():
     res('first deployment' in text and 'selected' in text, 'boot 1: the first start selected the first deployment')
     res(rc == 0, f'boot 1: rebooted by itself (qemu exit {rc})')
     dep = T.disk_check(1, disk, dby, base_id, krel, None)
-    rc, text = T.boot_set(args, cw, 2, disk, None, None, '', vars_fd, until='glassine-deploy-accept: checking', then=args.accept_wait)
+    rc, text = T.boot_set(args, cw, 2, disk, None, None, '', vars_fd, until='glassine-deploy-accept: checking', then=args.accept_wait, shot=cw / 'installed.ppm')
+    if (cw / 'installed.ppm').exists():
+        w, h, other = ppm_png(cw / 'installed.ppm', cw / 'installed-first-run.png')
+        res(w >= 640 and other >= 0.01, f'screenshot installed-first-run.png (the installed system after its second start, before the power button): {w}x{h}, {other * 100:.1f} % not background')
+    else:
+        res(False, 'no screenshot of the installed system')
     res(f'deployment {dep}' in text and 'switch_root' in text, f'boot 2: the initramfs started deployment {dep}')
     res(rc == 0, f'boot 2: powered off by its power button (qemu exit {rc})')
     ma = re.search(r'glassine-settings: language (\S+) \((\S+)\), keyboard (\S+) \((\S+)\) applied', text)

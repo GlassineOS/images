@@ -1,0 +1,16 @@
+[
+  {"ready": "start"},
+  {"click": "#go-pc"},
+  {"ready": "reach"},
+  {"click": "#check"},
+  {"ready": "check"},
+  {"click": "#plan"},
+  {"ready": "plan"},
+  {"click": "input[name='choice-target-disk'][value='@DISK@']", "optional": true},
+  {"wait": "#confirm"},
+  {"click": "#confirm"},
+  {"ready": "confirm"},
+  {"tick": "#erase-ack", "optional": true},
+  {"click": "#install"},
+  {"until": "['backup','install','verify'].includes(document.documentElement.dataset.ready)", "timeout": 60000}
+]

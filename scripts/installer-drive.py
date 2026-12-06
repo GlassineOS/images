@@ -101,6 +101,9 @@ def main():
     ap = argparse.ArgumentParser()
     for a in ('release', 'installer', 'description', 'drive', 'out'):
         ap.add_argument('--' + a, type=Path, required=True)
+    ap.add_argument('--site', type=Path, required=True, help="the installer's screens (make web-site)")
+    ap.add_argument('--live-lock', type=Path, required=True, help='drive/live-lock.x86_64: the live layer\'s packages, locked')
+    ap.add_argument('--extra-repo', type=Path, help='an apk repository folder for a package not published yet (development only)')
     ap.add_argument('--commit', required=True)
     ap.add_argument('--name', required=True, help='the release folder\'s name')
     a = ap.parse_args()
@@ -125,9 +128,65 @@ def main():
     try:
         build(a, rel, doc, raw, arts, base_id, krel, w)
     finally:
-        for m in (w / 'pool', w / 'data'):
+        for m in (w / 'livemerged' / 'extra', w / 'livemerged' / 'dev', w / 'livemerged' / 'proc', w / 'livemerged', w / 'livemem', w / 'pool', w / 'data'):
             subprocess.run(['umount', str(m)], capture_output=True)
         shutil.rmtree(w, ignore_errors=True)
+
+
+def tree_size(p):
+    return sum(x.lstat().st_size for x in Path(p).rglob('*') if x.is_file() and not x.is_symlink())
+
+
+def live_layer(a, w, base_id, pool_img):
+    """FR-005a: the live layer, a tree with the installer window and what it needs that the base
+    lacks, made on the release's own base (the pool is mounted at w/pool) from the locked
+    package list (--live-lock: one name=version per line; without lines, the newest are
+    taken and the lock to commit is printed as "installer-drive: live-lock NAME=VERSION")."""
+    lower = w / 'pool' / 'bases' / base_id
+    mem, merged = w / 'livemem', w / 'livemerged'
+    for d in (mem, merged):
+        d.mkdir()
+    run('mount', '-t', 'tmpfs', '-o', 'size=2200m', 'tmpfs', mem)
+    for d in ('upper', 'work'):
+        (mem / d).mkdir()
+    run('mount', '-t', 'overlay', 'overlay', '-o', f'lowerdir={lower},upperdir={mem}/upper,workdir={mem}/work', merged)
+    try:
+        for m, o in (('proc', ['-t', 'proc']), ('dev', ['--bind'])):
+            (merged / m).mkdir(exist_ok=True)
+        run('mount', '-t', 'proc', 'proc', merged / 'proc')
+        run('mount', '--bind', '/dev', merged / 'dev')
+        shutil.copyfile('/etc/resolv.conf', merged / 'etc' / 'resolv.conf')
+        before = set(run('chroot', merged, 'apk', 'info', '-v').split())
+        lock = [x.strip() for x in a.live_lock.read_text().splitlines() if x.strip() and not x.startswith('#')]
+        pkgs = lock or ['glassine-installer-window']
+        say(f'live layer: apk add {len(pkgs)} package(s){" (locked)" if lock else " (newest: no lock yet)"}')
+        extra = ['--repository', '/extra', '--allow-untrusted'] if a.extra_repo else []
+        if a.extra_repo:
+            (merged / 'extra').mkdir()
+            run('mount', '--bind', a.extra_repo, merged / 'extra')
+        try:
+            run('chroot', merged, 'apk', 'add', '--no-progress', '--no-cache', *extra, *pkgs)
+        finally:
+            if a.extra_repo:
+                subprocess.run(['umount', str(merged / 'extra')], capture_output=True)
+                shutil.rmtree(merged / 'extra', ignore_errors=True)
+        after = run('chroot', merged, 'apk', 'info', '-v').split()
+        added = sorted(x for x in after if x not in before)
+        say(f'live layer: {len(added)} package(s) added to the base')
+        if not lock:
+            for x in added:
+                m = re.match(r'(.+)-([0-9][^-]*-r[0-9]+)$', x)
+                say(f'live-lock {m.group(1)}={m.group(2)}')
+        (merged / 'etc' / 'resolv.conf').unlink()
+    finally:
+        for m in ('dev', 'proc'):
+            subprocess.run(['umount', str(merged / m)], capture_output=True)
+        subprocess.run(['umount', str(merged)], capture_output=True)
+    layer = w / 'layer'
+    run('cp', '-a', mem / 'upper', layer)
+    shutil.rmtree(layer / 'var' / 'cache', ignore_errors=True)
+    run('umount', mem)
+    return layer
 
 
 def build(a, rel, doc, raw, arts, base_id, krel, w):
@@ -149,6 +208,7 @@ def build(a, rel, doc, raw, arts, base_id, krel, w):
     src = mdir / path
     dec = {'.gz': ['gzip', '-dc'], '.xz': ['xz', '-dc'], '.zst': ['zstd', '-dc']}.get(src.suffix)
     loop_ko = subprocess.run(dec + [str(src)], capture_output=True, check=True).stdout if dec else src.read_bytes()
+    layer = live_layer(a, w, base_id, rel / arts['base']['file'])
     run('umount', w / 'pool')
 
     # the start archive (FR-004, FR-005)
@@ -160,7 +220,10 @@ def build(a, rel, doc, raw, arts, base_id, krel, w):
                   ('lib/glassine-drive/loop.ko', 0o100644, loop_ko),
                   ('lib/glassine-drive/glassine-drive', 0o100755, f('glassine-drive')),
                   ('lib/glassine-drive/glassine-drive.initd', 0o100755, f('glassine-drive.initd')),
-                  ('lib/glassine-drive/session-shell', 0o100755, f('session-shell'))])
+                  ('lib/glassine-drive/session-shell', 0o100755, f('session-shell')),
+                  ('lib/glassine-drive/session-shell2', 0o100755, f('session-shell2')),
+                  ('lib/glassine-drive/session-window', 0o100755, f('session-window')),
+                  ('lib/glassine-drive/steps-install.json', 0o100644, f('steps-install.json'))])
 
     # the initrd: microcode (by file name), the initramfs, the boot modules, the start archive
     micro = sorted((Path(x['file']).name, r) for r, x in arts.items() if r == 'microcode' or r.startswith('microcode-'))
@@ -198,8 +261,10 @@ def build(a, rel, doc, raw, arts, base_id, krel, w):
     run('fsck.fat', '-n', esp)
 
     # 2. the data partition: the release folder, the installer, records/
-    content = sum(p.stat().st_size for p in rel.rglob('*') if p.is_file()) + a.installer.stat().st_size
+    content = (sum(p.stat().st_size for p in rel.rglob('*') if p.is_file()) + a.installer.stat().st_size
+               + tree_size(a.site) + tree_size(layer))
     data_mib = -(-(content * 105 // 100 + 128 * MIB + RESERVE) // MIB)
+    lsize, rsize = tree_size(a.site) + tree_size(layer), sum(p.stat().st_size for p in rel.rglob('*') if p.is_file())
     dimg = w / 'data.img'
     with open(dimg, 'wb') as fh:
         fh.truncate(data_mib * MIB)
@@ -213,6 +278,9 @@ def build(a, rel, doc, raw, arts, base_id, krel, w):
     os.chmod(w / 'data' / 'installer' / 'glassine-install', 0o755)
     shutil.copyfile(a.description, w / 'data' / 'installer' / 'uefi-pc.toml')
     (w / 'data' / 'installer' / 'COMMIT').write_text(a.commit + '\n')
+    shutil.copytree(a.site, w / 'data' / 'installer' / 'site')
+    shutil.copytree(layer, w / 'data' / 'live' / 'layer', symlinks=True)
+    shutil.rmtree(layer)
     (w / 'data' / 'records').mkdir()
     for p in dr.rglob('*'):
         os.chmod(p, 0o755 if p.is_dir() else 0o644)
@@ -244,6 +312,7 @@ def build(a, rel, doc, raw, arts, base_id, krel, w):
     s = sha(disk)
     (out / 'SHA256SUMS').write_text(f'{s}  {name}\n')
     say(f'data partition {data_mib} MiB, {free} bytes free; disk {total} bytes, sha256 {s}')
+    say(f'size: live layer {lsize} bytes; the release {rsize} bytes; the drive {total} bytes')
     say(f'image {disk}')
 
 
