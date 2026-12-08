@@ -72,7 +72,7 @@ ARG INSTALLER=https://github.com/GlassineOS/installer
 # No "# branch:" line: only device-uefi-pc reads it, no export scripts/build makes, so
 # it isn't one of the build's git inputs (a base records it as arg.INSTALLER_COMMIT).
 # At least 02b4429 (description format 5: keep_updates).
-ARG INSTALLER_COMMIT=acac09c2571ba1f91296fa218a6cad3682aa70ff
+ARG INSTALLER_COMMIT=419eef9c5a4288e132c9c50b0d6b3ce29b2a8549
 
 # The source at the pinned commit, with a shallow .git (one commit: the build checks it
 # is that commit, unchanged). BuildKit's own git source would fetch the whole history

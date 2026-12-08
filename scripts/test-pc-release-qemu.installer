@@ -4,4 +4,4 @@
 # pull request here that changes the commit below to a commit on the installer's main;
 # its boot-qemu run (the pc-release job) is the check. The Dockerfile's INSTALLER_COMMIT
 # (the descriptions the PC's stage derives from) is the same commit: move both together.
-commit=acac09c2571ba1f91296fa218a6cad3682aa70ff
+commit=419eef9c5a4288e132c9c50b0d6b3ce29b2a8549
