@@ -248,7 +248,12 @@ cmd_live() {
 	u=$LIVE_USER h=/home/$LIVE_USER
 	# every other desktop account the base might have is out of the way: the first one is the desktop's
 	adduser -D -s /bin/sh -h "$h" -g "Live session" "$u" 2>/dev/null || say "the live account couldn't be made"
-	for g in input video audio aid_inet aid_net_raw desktop; do
+	# wheel: the shell's Wi-Fi page adds NetworkManager connections, which polkit allows only
+	# to wheel (shell's 53-glassine-networkmanager.rules). The account has no password (locked),
+	# so wheel's `permit persist` in doas never lets it become root; the one root command it has
+	# is the installer's helper (nopass, below). The shell's admin actions (glassine-settings-root)
+	# count it as an administrator and ask no password, which can't exist here anyway.
+	for g in input video audio aid_inet aid_net_raw desktop wheel; do
 		grep -q "^$g:" /etc/group && addgroup "$u" "$g" 2>/dev/null
 	done
 	[ -d /etc/skel ] && cp -a /etc/skel/. "$h"/ 2>/dev/null
@@ -321,6 +326,10 @@ window_hook() {
 	done
 	say "test hook: the desktop is up: sway $(pidof sway-glassine | wc -w), shell $(pidof glassine-shell | wc -w), user $(stat -c %U "/proc/$(pidof sway-glassine | cut -d' ' -f1)" 2>/dev/null)"
 	say "test hook: the desktop's keyboard layout: $(cat /home/$LIVE_USER/.config/glassine/kbd-layout)"
+	say "test hook: the live user's groups: $(id -nG "$LIVE_USER" 2>/dev/null)"
+	say "test hook: live may add a connection: $(su -s /bin/sh "$LIVE_USER" -c 'pkcheck --action-id org.freedesktop.NetworkManager.settings.modify.system --process $$' >/dev/null 2>&1; echo exit $?)"
+	say "test hook: live as root without a password: $(su -s /bin/sh "$LIVE_USER" -c 'doas -n -u root /bin/true' >/dev/null 2>&1; echo exit $?)"
+	say "test hook: lspci: $(lspci >/dev/null 2>&1; echo exit $?)"
 	say "test hook: the first-run setup ran: $([ -e /run/glassine-setup.active ] && echo yes || echo no)"
 	tail -n +1 -F "/tmp/glassine-window.log" 2>/dev/null | while read -r line; do echo "$line"; done &
 	i=0
