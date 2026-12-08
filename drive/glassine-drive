@@ -275,6 +275,9 @@ cmd_live() {
 	mkdir -p /run/glassine
 	: > /run/glassine/no-setup
 	# the window's helper: what it installs and where its records go; read-write only for a run
+	# doas takes the LAST matching rule: this file must sort after the shell's glassine.conf, whose
+	# `permit persist :wheel` (live is in wheel now) would otherwise ask the passwordless account
+	# for a password the installer's helper can never get
 	mkdir -p /etc/glassine-installer /etc/doas.d
 	{
 		echo "installer=$B"
@@ -286,7 +289,7 @@ cmd_live() {
 		echo "state=/run/glassine-installer"
 		echo "developer=yes"
 	} > /etc/glassine-installer/helper.conf
-	echo "permit nopass $u as root cmd /usr/sbin/glassine-install-helper" > /etc/doas.d/glassine-installer.conf
+	echo "permit nopass $u as root cmd /usr/sbin/glassine-install-helper" > /etc/doas.d/zz-glassine-installer.conf
 	grep -q 'doas.d' /etc/doas.conf 2>/dev/null || echo "permit nopass $u as root cmd /usr/sbin/glassine-install-helper" >> /etc/doas.conf
 	say "the live session for $u: language $l, keyboard $k ($xkb); starting the desktop"
 	rc-service glassine-session start >/dev/null 2>&1 || say "the desktop session didn't start"
@@ -329,6 +332,7 @@ window_hook() {
 	say "test hook: the live user's groups: $(id -nG "$LIVE_USER" 2>/dev/null)"
 	say "test hook: live may add a connection: $(su -s /bin/sh "$LIVE_USER" -c 'pkcheck --action-id org.freedesktop.NetworkManager.settings.modify.system --process $$' >/dev/null 2>&1; echo exit $?)"
 	say "test hook: live as root without a password: $(su -s /bin/sh "$LIVE_USER" -c 'doas -n -u root /bin/true' >/dev/null 2>&1; echo exit $?)"
+	say "test hook: live runs the installer helper: $(su -s /bin/sh "$LIVE_USER" -c 'doas -n -u root /usr/sbin/glassine-install-helper --version' 2>&1 | grep -c 'Authentication required') password asks"
 	say "test hook: lspci: $(lspci >/dev/null 2>&1; echo exit $?)"
 	say "test hook: the first-run setup ran: $([ -e /run/glassine-setup.active ] && echo yes || echo no)"
 	tail -n +1 -F "/tmp/glassine-window.log" 2>/dev/null | while read -r line; do echo "$line"; done &

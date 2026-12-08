@@ -324,6 +324,8 @@ def main():
         res(mn is not None and mn.group(1) == '0', f'polkit lets the live user add a NetworkManager connection ({mn.group(0) if mn else "none"})')
         mr = re.search(r'test hook: live as root without a password: exit (\d+)', text)
         res(mr is not None and mr.group(1) != '0', f'wheel does not make the live user root without a password ({mr.group(0) if mr else "none"})')
+        mh = re.search(r'test hook: live runs the installer helper: (\d+) password asks', text)
+        res(mh is not None and mh.group(1) == '0', f'the live user runs the installer helper through doas without a password ({mh.group(0) if mh else "none"})')
         ml = re.search(r'test hook: lspci: exit (\d+)', text)
         res(ml is not None and ml.group(1) == '0', f'lspci is in the live system ({ml.group(0) if ml else "none"})')
         res('test hook: the first-run setup ran: no' in text, 'the first-run setup did not run in the live session')
