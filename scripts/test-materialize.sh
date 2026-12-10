@@ -255,6 +255,13 @@ check "unknown build-info key: exit 1" "[ $rc = 1 ]"
 printf 'input.LINUX.tree=x\n' > "$O/bad-info"
 M --build-info "$O/bad-info" "$O/base1.tar" "$K" fixture "$A" > /dev/null 2>&1 && rc=0 || rc=$?
 check "build-info for an input without a branch pin: exit 1" "[ $rc = 1 ]"
+printf '# what the chain needs\nbtrfs # one\n' > "$R/stages/base0/kernel-needs"; printf 'gpu-a5xx btrfs\n' > "$R/stages/device-fixture/kernel-needs"
+M "$O/base1.tar" "$K" fixture "$A" > "$O/o" 2>&1 && rc=0 || rc=$?
+check "base needs (kernel-needs of the chain's stages, once each) the kernel doesn't provide: exit 1, named" "[ $rc = 1 ] && grep -q \"does not provide what the base needs: \\['btrfs', 'gpu-a5xx'\\]\" '$O/o'"
+printf 'Bad_Name\n' > "$R/stages/device-fixture/kernel-needs"
+M "$O/base1.tar" "$K" fixture "$A" > "$O/o" 2>&1 && rc=0 || rc=$?
+check "a kernel-needs word that is no feature name: exit 1" "[ $rc = 1 ] && grep -q 'is not a feature name' '$O/o'"
+rm -f "$R/stages/base0/kernel-needs" "$R/stages/device-fixture/kernel-needs"
 sed -i 's/^needs=$/needs=btrfs/' "$K/boot/initramfs/$IRD.manifest"
 M "$O/base1.tar" "$K" fixture "$A" > "$O/o" 2>&1 && rc=0 || rc=$?
 check "initramfs needs not provided: exit 1" "[ $rc = 1 ] && grep -q 'does not provide what the initramfs needs' '$O/o'"

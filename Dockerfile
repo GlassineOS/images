@@ -63,7 +63,7 @@ ARG RPI_FIRMWARE_NONFREE=https://raw.githubusercontent.com/RPi-Distro/firmware-n
 # GlassineOS/boot: the initramfs and the boot image packer
 ARG BOOT=https://github.com/GlassineOS/boot
 # branch: main
-ARG BOOT_COMMIT=648ca86caae6f0b3049e74a765423f40d2e91428
+ARG BOOT_COMMIT=f791f3f3a2b3035294c3bd13b2388eebe3a79266
 # GlassineOS/installer: the device descriptions, for what a device stage derives from its
 # own (the UEFI PC's keep_updates; a device with a package derives in the package). The
 # same commit as scripts/test-pc-release-qemu.installer (the installer the PC release is
@@ -85,6 +85,17 @@ RUN --mount=type=bind,source=scripts/git-fetch.sh,target=/run/git-fetch.sh \
     --mount=type=cache,id=glassine-src-linux,target=/cache/git,sharing=locked \
     sh /run/git-fetch.sh linux-sdm660-src "$LINUX" "$LINUX_SDM660" /src/linux /cache/git
 WORKDIR /src/linux
+
+# GlassineOS/boot at BOOT_COMMIT, fetched on the build computer's own platform (no
+# emulation on either kind of runner); git here is a fetch tool, not part of any output,
+# and the stage gives the same files on every platform (docs/registry.md counts on it).
+FROM --platform=$BUILDPLATFORM ${ALPINE} AS boot-src
+ARG BOOT BOOT_COMMIT
+RUN --mount=type=bind,source=scripts/git-fetch.sh,target=/run/git-fetch.sh \
+    apk add -q --no-cache git \
+    && sh /run/git-fetch.sh boot-src "$BOOT" "$BOOT_COMMIT" /src/boot
+WORKDIR /src/boot
+# (Defined before the kernel stages: they take the feature table from it.)
 
 # Firmware the sdm660 kernel depends on, from linux-firmware (redistributable; never
 # vendor files): the Adreno 5xx CP microcode, whose PFP carries the marker the driver
@@ -114,6 +125,8 @@ ARG JOBS
 RUN --mount=type=bind,from=linux-sdm660-src,source=/src/linux,target=/src/linux \
     --mount=type=bind,source=stages/kernel-sdm660,target=/run/stage \
     --mount=type=bind,from=firmware-sdm660,target=/run/firmware \
+    --mount=type=bind,from=boot-src,source=/src/boot/conf/kernel-features,target=/run/features/kernel-features \
+    --mount=type=bind,from=boot-src,source=/src/boot/lib/glassine-kernel-features,target=/run/features/glassine-kernel-features \
     --mount=type=bind,source=scripts/kernel.sh,target=/run/kernel.sh \
     --mount=type=cache,id=${KCACHE}-${KERNEL_BUILD_DIGEST},target=/cache,sharing=locked \
     REPO=$LINUX COMMIT=$LINUX_SDM660 BUILDER=$KERNEL_BUILD_IMAGE@$KERNEL_BUILD_DIGEST JOBS=$JOBS sh /run/kernel.sh build
@@ -168,6 +181,8 @@ RUN --mount=type=bind,source=stages/kernel-stable,target=/run/stage \
 # tag afterwards, scripts/kernel-lock.sh), so the tree is laid out only on a check build.
 ARG LINUX_FIRMWARE_TAG
 RUN --mount=type=bind,source=scripts/kernel-package.sh,target=/run/kernel-package.sh \
+    --mount=type=bind,from=boot-src,source=/src/boot/conf/kernel-features,target=/run/features/kernel-features \
+    --mount=type=bind,from=boot-src,source=/src/boot/lib/glassine-kernel-features,target=/run/features/glassine-kernel-features \
     --mount=type=bind,from=firmware-licenses-pc,source=/out,target=/run/firmware-licenses \
     if [ "$LOCK" = refresh ]; then mkdir -p /out; \
     else FIRMWARE_TAG=$LINUX_FIRMWARE_TAG sh /run/kernel-package.sh linux-stable /boot/vmlinuz-stable; fi
@@ -189,6 +204,8 @@ ARG JOBS
 RUN --mount=type=bind,from=linux-sdm660-src,source=/src/linux,target=/src/linux \
     --mount=type=bind,source=stages/kernel-sdm660recovery,target=/run/stage \
     --mount=type=tmpfs,target=/run/firmware \
+    --mount=type=bind,from=boot-src,source=/src/boot/conf/kernel-features,target=/run/features/kernel-features \
+    --mount=type=bind,from=boot-src,source=/src/boot/lib/glassine-kernel-features,target=/run/features/glassine-kernel-features \
     --mount=type=bind,source=scripts/kernel.sh,target=/run/kernel.sh \
     --mount=type=cache,id=${RKCACHE}-${KERNEL_BUILD_DIGEST},target=/cache,sharing=locked \
     REPO=$LINUX COMMIT=$LINUX_SDM660 BUILDER=$KERNEL_BUILD_IMAGE@$KERNEL_BUILD_DIGEST JOBS=$JOBS sh /run/kernel.sh build
@@ -351,16 +368,6 @@ COPY --chmod=644 targets/uefi-pc/board.conf /etc/glassine-bootimg/board.conf
 # Alpine with a locked package set (stages/initramfs). The boot image packs with boot's
 # lib/glassine-bootimg-pack and the device's targets/<device>/board.conf: no reference
 # image. A change to the initramfs repacks without touching a kernel layer.
-
-# GlassineOS/boot at BOOT_COMMIT, fetched on the build computer's own platform (no
-# emulation on either kind of runner); git here is a fetch tool, not part of any output,
-# and the stage gives the same files on every platform (docs/registry.md counts on it).
-FROM --platform=$BUILDPLATFORM ${ALPINE} AS boot-src
-ARG BOOT BOOT_COMMIT
-RUN --mount=type=bind,source=scripts/git-fetch.sh,target=/run/git-fetch.sh \
-    apk add -q --no-cache git \
-    && sh /run/git-fetch.sh boot-src "$BOOT" "$BOOT_COMMIT" /src/boot
-WORKDIR /src/boot
 
 FROM alpine AS initramfs
 ARG LOCK=check

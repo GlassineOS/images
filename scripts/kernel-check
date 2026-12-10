@@ -281,9 +281,12 @@ def check_kernel(out, args, fw_pins, stage=None):
     want_fw = ' '.join(f'{n}@{have[n][:16]}' for n in sorted(have, key=str.encode))
     (ok if km.get('firmware') == want_fw else err)(f'kernel.manifest firmware={km.get("firmware")}')
 
-    for k in ('provides', 'features'):
-        if not km.get(k):
-            print(f'note: kernel.manifest {k} is empty (GlassineOS/boot has no conf/kernel-features yet)')
+    # provides: feature names from boot's table (empty when the kernel has none of them);
+    # features: the table's version
+    (ok if re.fullmatch(r'([a-z0-9][a-z0-9-]*)?( [a-z0-9][a-z0-9-]*)*', km.get('provides', '')) else err)(
+        f'kernel.manifest provides={km.get("provides")!r} is a list of feature names')
+    (ok if re.fullmatch(r'[1-9][0-9]*', km.get('features', '')) else err)(
+        f'kernel.manifest features={km.get("features")!r} is the feature table version')
 
     # every file 0644, every directory 0755
     for rel_p, typ, mode, _ in tree_entries(d):
