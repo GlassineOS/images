@@ -39,6 +39,7 @@ on:
       - scripts/test-kernel-lock.sh
       - scripts/keep-updates.sh
       - scripts/test-keep-updates.sh
+      - scripts/test-board-conf.sh
       - scripts/pc-release-publish
       - scripts/test-pc-release-publish.sh
       - Dockerfile
@@ -73,6 +74,7 @@ on:
       - scripts/test-kernel-lock.sh
       - scripts/keep-updates.sh
       - scripts/test-keep-updates.sh
+      - scripts/test-board-conf.sh
       - scripts/pc-release-publish
       - scripts/test-pc-release-publish.sh
       - Dockerfile
@@ -124,6 +126,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: sh scripts/test-kernel-lock.sh
+  board-conf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh scripts/test-board-conf.sh
   keep-updates:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
