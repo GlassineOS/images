@@ -1,0 +1,5 @@
+# Network time for this PC (busybox ntpd, the openrc script in busybox-openrc). The
+# firmware's clock can be years off (a Surface Go 3 read Feb 2022): ntpd steps a clock
+# that is more than a second out at its first answers, then slews. -N: run at normal
+# priority. The RTC is written back at shutdown by the hwclock service (clock_systohc).
+NTPD_OPTS="-N -p pool.ntp.org"

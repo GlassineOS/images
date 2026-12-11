@@ -102,6 +102,11 @@ done
 c=0
 for s in hwclock swclock osclock; do [ ! -e /etc/runlevels/boot/$s ] || c=1; done
 [ $c = 1 ] || no "no clock provider (hwclock, swclock or osclock) in boot"
+# network time: a PC's firmware clock can be years off and TLS then fails. Every device
+# either runs ntpd in the default runlevel or ships glassine-clock (the Note Air's read-only
+# RTC: NTP on every new connection, an offset saved at shutdown)
+[ -e /etc/runlevels/default/ntpd ] || [ -x /usr/sbin/glassine-clock ] \
+	|| no "no network time: neither ntpd in the default runlevel nor glassine-clock"
 # every enabled service has its script
 for l in /etc/runlevels/*/*; do
 	[ -e "$l" ] || [ ! -L "$l" ] || no "enabled service without a script: $l -> $(readlink "$l")"
