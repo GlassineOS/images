@@ -117,10 +117,12 @@ install -D -m 0644 $S/steps-install.json "$NEW/usr/share/glassine-drive/steps-in
 install -D -m 0644 $S/steps-resume.json "$NEW/usr/share/glassine-drive/steps-resume.json"
 mkdir -p "$NEW/etc/runlevels/default"
 ln -sf /etc/init.d/glassine-drive "$NEW/etc/runlevels/default/glassine-drive"
-# the first and the second console log in by themselves; no soft restart in a session
-sed -i -e 's|^tty1::respawn:.*|tty1::respawn:/sbin/getty -n -l /usr/lib/glassine-drive-shell 38400 tty1|' \
-	-e 's|^tty2::respawn:.*|tty2::respawn:/sbin/getty -n -l /usr/lib/glassine-drive-shell2 38400 tty2|' \
-	-e '/^::restart:/d' "$NEW/etc/inittab"
+# the first and the second console log in by themselves; no soft restart in a session.
+# (A PC's base has no getty on the first console: its desktop is there, so the lines are
+# dropped where they are and written again, whatever the base had.)
+sed -i -e '/^tty[12]::/d' -e '/^::restart:/d' "$NEW/etc/inittab"
+printf '%s\n' 'tty1::respawn:/sbin/getty -n -l /usr/lib/glassine-drive-shell 38400 tty1' \
+	'tty2::respawn:/sbin/getty -n -l /usr/lib/glassine-drive-shell2 38400 tty2' >> "$NEW/etc/inittab"
 echo glassine-drive > "$NEW/etc/hostname"
 # the base's fstab makes / a read-only bind (a deployment's lock); the session's root
 # stays writable (its changes are in memory)

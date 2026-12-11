@@ -63,7 +63,7 @@ ARG RPI_FIRMWARE_NONFREE=https://raw.githubusercontent.com/RPi-Distro/firmware-n
 # GlassineOS/boot: the initramfs and the boot image packer
 ARG BOOT=https://github.com/GlassineOS/boot
 # branch: main
-ARG BOOT_COMMIT=edee4a19459a57916ea993bec42e6c8132bccff8
+ARG BOOT_COMMIT=2be2c15d91f7adfb1384b36c31dab6a04a930177
 # GlassineOS/installer: the device descriptions, for what a device stage derives from its
 # own (the UEFI PC's keep_updates; a device with a package derives in the package). The
 # same commit as scripts/test-pc-release-qemu.installer (the installer the PC release is
@@ -333,6 +333,17 @@ RUN --mount=type=bind,source=stages/device-uefi-pc,target=/run/stage \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
 COPY stages/device-uefi-pc/rootfs/ /
+# A quiet start (the board's `quiet`, no console=): the splash stays until the desktop
+# draws, so nothing may write to the console in between. The base's inittab (alpine-
+# baselayout-data owns it, a protected file, hence a RUN, not rootfs/) runs OpenRC
+# straight on the console and puts a login prompt on the first one: OpenRC goes through
+# glassine-rc (rootfs/usr/lib, silent when the command line says quiet and has no
+# console=; rc_logger keeps the output in /var/log/rc.log), and the first console gets
+# no getty (the desktop is on it; tty2 to tty6 keep theirs, out of sight, for a keyboard
+# and ctrl-alt-F2); scripts/quiet-console.sh, which fails if a line isn't where
+# alpine-baselayout keeps it.
+RUN --mount=type=bind,source=scripts/quiet-console.sh,target=/run/quiet-console.sh \
+    sh /run/quiet-console.sh
 # how many earlier deployments it keeps (GlassineOS/boot spec 007): KEEP_UPDATES derived
 # from its description's [data_partition] keep_updates (installer's devices/uefi-pc.toml,
 # FR-002: never by hand), appended to the deploy.conf above
