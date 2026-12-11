@@ -1,0 +1,16 @@
+#!/bin/sh
+# OpenRC for init (the sysinit, boot, default and shutdown lines of /etc/inittab call
+# this): glassine-rc LEVEL runs `openrc LEVEL`, with its output on the console unless the
+# start is a quiet one. A quiet start is a command line with `quiet` and no `console=`: a
+# PC's normal one (targets/uefi-pc/board.conf), where OpenRC's " * Starting ..." lines
+# would otherwise be the first text on the screen, over the splash. Developer mode and
+# the release tests add console=ttyS0 (and loglevel=7), so they stay verbose on the
+# serial line, and so does a start whose command line can't be read or has no `quiet`.
+# Nothing is lost in a quiet start: rc_logger=YES (/etc/rc.conf) writes the whole run to
+# /var/log/rc.log.
+cmdline=$(cat /proc/cmdline 2>/dev/null) || exec /sbin/openrc "$@"
+case " $cmdline " in
+*" console="*) exec /sbin/openrc "$@" ;;
+*" quiet "*) exec /sbin/openrc "$@" >/dev/null 2>&1 ;;
+esac
+exec /sbin/openrc "$@"
