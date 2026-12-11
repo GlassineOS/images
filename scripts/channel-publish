@@ -1,0 +1,161 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Adds a tested base to its target's channel and publishes the channel (GlassineOS/boot
+# specs/014-base-updates; docs/artifacts.md, "Channels"). Run by boot-qemu.yml on main in
+# the protected environment `channel`, after the PC release was published; needs gh
+# (GH_TOKEN with contents: write), python3 and minisign.
+#
+#   scripts/channel-publish ARTIFACTS TARGET [--channel stable] [--build ID] [--repo OWNER/NAME]
+#                           [--keys DIR] [--verify-new-with DIR] [--key-file FILE] [--dry-run]
+#
+# - The signing key is the secret CHANNEL_MINISIGN_KEY (its content, in the environment)
+#   or --key-file; it is written to a file only the job can read and shredded at the end.
+#   --keys: the public keys the signature must verify with before anything is uploaded
+#   (default: the ones in the tree, which every base carries), so a secret that does not
+#   match the committed key stops the job. --verify-new-with DIR: the keys the NEW signature
+#   is checked with, when it is not signed by the committed key (the pull request's dry run
+#   signs with a throwaway key; the live channel is still checked with --keys).
+# - Reads the live channel (checked with the keys), adds the build's base (scripts/channel
+#   update: the delta must be against the channel's newest base, the serial grows by 1,
+#   old entries keep only their delta, the tail is trimmed by the retention rule), signs
+#   it and verifies the signature.
+# - Order, so that nothing the live channel names is ever missing: the base's release
+#   `base-<target>-<base-id>` (record, content manifest, full stream, delta) is made and
+#   its assets are checked against the channel's sizes; the channel release
+#   `channel-<target>-<channel>` gets channel.json and then channel.json.minisig
+#   (replaced); only then are the full streams of the older bases and the releases of the
+#   bases that left the chain deleted.
+# - --dry-run: everything up to the signature is done in a temporary folder and nothing is
+#   uploaded or deleted; the plan is printed.
+set -eu
+die() { echo "channel-publish: $*" >&2; exit 1; }
+A='' TARGET='' CHANNEL=stable BUILD='' REPO=${GITHUB_REPOSITORY:-GlassineOS/images} KEYS='' NEWKEYS='' KEYFILE='' DRY=''
+P=$(cd "$(dirname "$0")/.." && pwd)
+while [ $# -gt 0 ]; do
+	case $1 in
+	--channel) CHANNEL=$2; shift 2 ;;
+	--build) BUILD=$2; shift 2 ;;
+	--repo) REPO=$2; shift 2 ;;
+	--keys) KEYS=$2; shift 2 ;;
+	--verify-new-with) NEWKEYS=$2; shift 2 ;;
+	--key-file) KEYFILE=$2; shift 2 ;;
+	--dry-run) DRY=1; shift ;;
+	-*) sed -n 's/^#   //p' "$0" >&2; exit 2 ;;
+	*) if [ -z "$A" ]; then A=$1; elif [ -z "$TARGET" ]; then TARGET=$1; else die "too many arguments"; fi; shift ;;
+	esac
+done
+[ -d "$A" ] && [ -n "$TARGET" ] || { sed -n 's/^#   //p' "$0" >&2; exit 2; }
+A=$(cd "$A" && pwd)
+[ -n "$KEYS" ] || KEYS=$P/stages/glassine-common/rootfs/usr/share/glassine/keys/channel
+[ -n "$NEWKEYS" ] || NEWKEYS=$KEYS
+W=$(mktemp -d "${RUNNER_TEMP:-/tmp}/channel-publish.XXXXXX")
+trap 'rm -f "$W/key" 2>/dev/null; rm -rf "$W"' EXIT
+CT=channel-$TARGET-$CHANNEL
+CH="python3 -I $P/scripts/channel"
+GHR="-R $REPO"
+# no channel-key env, no file: nothing can be signed
+if [ -n "$KEYFILE" ]; then
+	[ -f "$KEYFILE" ] || die "$KEYFILE: no such file"
+	cp "$KEYFILE" "$W/key"
+elif [ -n "${CHANNEL_MINISIGN_KEY:-}" ]; then
+	(umask 077; printf '%s\n' "$CHANNEL_MINISIGN_KEY" > "$W/key")
+else
+	die "no signing key: set CHANNEL_MINISIGN_KEY or give --key-file"
+fi
+chmod 600 "$W/key"
+
+# the live channel
+mkdir -p "$W/prev"
+PREV=''
+if gh release view "$CT" $GHR >/dev/null 2>&1; then
+	gh release download "$CT" $GHR -p channel.json -p channel.json.minisig -D "$W/prev" --clobber \
+		|| die "$CT: the live channel can't be downloaded"
+	$CH verify "$W/prev/channel.json" "$W/prev/channel.json.minisig" --keys "$KEYS" \
+		|| die "the live channel's signature is not one of the keys in $KEYS"
+	PREV="--prev $W/prev/channel.json"
+else
+	echo "channel-publish: no channel $CT yet: this is its first publication"
+fi
+rc=0
+# shellcheck disable=SC2086  # PREV: an option and its value, or nothing
+$CH update "$TARGET" --artifacts "$A" --out "$W/out" --channel "$CHANNEL" --repo "$REPO" \
+	${CHANNEL_DOWNLOAD_BASE:+--download-base "$CHANNEL_DOWNLOAD_BASE"} ${BUILD:+--build "$BUILD"} $PREV ${CHANNEL_NOW:+--now "$CHANNEL_NOW"} ${CHANNEL_AGES:+--ages "$CHANNEL_AGES"} \
+	|| rc=$?
+[ $rc != 3 ] || { echo "channel-publish: nothing to publish"; exit 0; }
+[ $rc = 0 ] || exit $rc
+
+minisign -S -s "$W/key" -m "$W/out/channel.json" -x "$W/out/channel.json.minisig" \
+	-t "GlassineOS $TARGET $CHANNEL channel" >/dev/null || die "signing failed"
+$CH verify "$W/out/channel.json" "$W/out/channel.json.minisig" --keys "$NEWKEYS" \
+	|| die "the signature does not verify with the keys in $NEWKEYS (does the secret match the committed public key?)"
+echo "channel-publish: signed and verified"
+cat "$W/out/plan"
+if [ -n "$DRY" ]; then
+	echo "channel-publish: --dry-run: nothing uploaded"
+	cat "$W/out/channel.json"
+	exit 0
+fi
+
+# 1. the base's release
+BTAG=$(sed -n 's/^create-release //p' "$W/out/plan")
+[ -n "$BTAG" ] || die "the plan names no base release"
+state=$(gh release view "$BTAG" $GHR --json isDraft --jq '.isDraft' 2>/dev/null || echo none)
+[ "$state" != true ] || gh release delete "$BTAG" $GHR --yes
+if [ "$state" = false ]; then
+	echo "channel-publish: $BTAG exists; its assets are replaced (one base id is one tree)"
+else
+	: > "$W/notes"
+	printf 'The streams of the GlassineOS base `%s` of target `%s`: `base.btrfs.zst` (the full btrfs send stream), `base.from-<parent>.btrfs.zst` (against its parent, when it has one), `record` and `tree.manifest` (docs/artifacts.md). Made by the boot-qemu workflow; read through the channel `%s` (a device checks every file by the sha256 in the signed channel).\n\n**Not reviewed.** GlassineOS is a hobby project, written largely with AI coding agents.\n' \
+		"${BTAG#base-"$TARGET"-}" "$TARGET" "$CT" > "$W/notes"
+	gh release create "$BTAG" $GHR --draft --prerelease --title "GlassineOS base ${BTAG#base-"$TARGET"-} ($TARGET)" --notes-file "$W/notes"
+fi
+while IFS='	' read -r name path; do
+	[ -f "$path" ] || die "$path: missing"
+	[ "$(stat -c %s "$path")" -lt 2147483648 ] || die "$name is over GitHub's 2 GiB per asset"
+	mkdir -p "$W/up"; rm -f "$W/up/$name"; ln -s "$path" "$W/up/$name"
+	gh release upload "$BTAG" $GHR --clobber "$W/up/$name"
+done < "$W/out/upload.list"
+[ "$state" = false ] || gh release edit "$BTAG" $GHR --draft=false
+
+# every file the channel names for this base is an asset of that size
+python3 -I - "$W/out/channel.json" "$BTAG" > "$W/expect" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1])); b = c["bases"][0]
+for k in ("delta", "full"):
+    if k in b:
+        print(b[k]["url"].rsplit("/", 1)[1], b[k]["size"])
+PY
+gh release view "$BTAG" $GHR --json assets --jq '.assets[] | "\(.name) \(.size)"' > "$W/have" \
+	|| die "$BTAG: can't list its assets"
+while read -r name size; do
+	grep -qx "$name $size" "$W/have" || die "$BTAG: asset $name of $size bytes is not there"
+done < "$W/expect"
+
+# 2. the channel
+if ! gh release view "$CT" $GHR >/dev/null 2>&1; then
+	printf 'The signed channel of target `%s`, channel `%s`: `channel.json` and its minisign signature `channel.json.minisig`, replaced at every publication (GlassineOS/boot specs/014-base-updates). The URL does not change.\n' "$TARGET" "$CHANNEL" > "$W/cnotes"
+	gh release create "$CT" $GHR --prerelease --title "GlassineOS channel $TARGET $CHANNEL" --notes-file "$W/cnotes" \
+		"$W/out/channel.json" "$W/out/channel.json.minisig"
+else
+	gh release upload "$CT" $GHR --clobber "$W/out/channel.json"
+	gh release upload "$CT" $GHR --clobber "$W/out/channel.json.minisig"
+fi
+echo "channel-publish: published https://github.com/$REPO/releases/download/$CT/channel.json"
+
+# 3. only now what the new channel no longer names
+while read -r verb tag name; do
+	case $verb in
+	drop-full) gh release delete-asset "$tag" "$name" $GHR --yes || echo "channel-publish: $tag: $name already gone" ;;
+	drop-release) gh release delete "$tag" $GHR --yes --cleanup-tag ;;
+	esac
+done < "$W/out/plan"
+
+# 4. what the public sees
+if [ -z "${CHANNEL_SKIP_PUBLIC_CHECK:-}" ]; then
+	url=https://github.com/$REPO/releases/download/$CT
+	curl -fsSL --retry 3 "$url/channel.json" -o "$W/pub.json" && curl -fsSL --retry 3 "$url/channel.json.minisig" -o "$W/pub.sig" \
+		|| die "$url: the channel can't be downloaded without a login"
+	cmp -s "$W/pub.json" "$W/out/channel.json" || die "the public channel.json is not the one published"
+	$CH verify "$W/pub.json" "$W/pub.sig" --keys "$NEWKEYS" || die "the public channel does not verify"
+	echo "channel-publish: the public channel verifies"
+fi

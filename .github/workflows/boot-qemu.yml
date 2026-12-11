@@ -18,6 +18,10 @@
 # the installer drive from that folder (scripts/installer-drive, specs/004) and tests it
 # (scripts/test-installer-drive-qemu.sh: the drive's session installs on a blank virtual
 # PC, which then starts from that disk alone); the drive is published with the release.
+# The channel (scripts/channel, scripts/channel-publish): the pc-release job seeds the build with the
+# channel's newest base as its parent (the delta of the new base is against exactly it), and the
+# channel-publish job, in the protected environment `channel`, signs and publishes the channel
+# file `channel-uefi-pc-stable` once the PC release was published.
 # The x86_64 job (scripts/test-boot-qemu-x86_64.sh): the generic x86-64 UEFI PC's base,
 # Alpine's linux-stable and the initramfs built for x86-64, booted under UEFI firmware
 # (OVMF, the kernel's EFI stub) in qemu-system-x86_64 with KVM, through the same
@@ -98,6 +102,8 @@ jobs:
   pc-release:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    outputs:
+      publish: ${{ steps.chan.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
@@ -107,8 +113,20 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      # the channel's newest base (checked against the public channel key) is the parent of
+      # the new one, so its delta is made against exactly the base devices run (spec 014
+      # FR-005); no channel yet: no parent
+      - name: the channel's newest base, the parent of the new one
+        id: parent
+        run: |
+          python3 -I scripts/channel fetch uefi-pc --artifacts "$RUNNER_TEMP/artifacts" | tee "$RUNNER_TEMP/fetch.log"
+          echo "parent=$(sed -n 's/^parent=//p' "$RUNNER_TEMP/fetch.log")" >> "$GITHUB_OUTPUT"
       - name: the PC's release folder
-        run: scripts/pc-release --artifacts "$RUNNER_TEMP/artifacts" --no-parent --out "$RUNNER_TEMP/uefi-pc-release"
+        env:
+          PARENT: ${{ steps.parent.outputs.parent }}
+        run: |
+          if [ -n "$PARENT" ]; then set -- --parent "$PARENT"; else set -- --no-parent; fi
+          scripts/pc-release --artifacts "$RUNNER_TEMP/artifacts" "$@" --out "$RUNNER_TEMP/uefi-pc-release"
       - name: the installer installs it on a blank virtual PC, which starts it
         run: sh scripts/test-pc-release-qemu.sh "$RUNNER_TEMP/uefi-pc-release"
       # the installer the release test built (the same pinned commit), not built again
@@ -135,6 +153,44 @@ jobs:
           name: installer-drive-shots
           path: .out/test-installer-drive-qemu/shots
           if-no-files-found: ignore
+      # the channel as it would be published, signed with a throwaway key (nothing is
+      # uploaded): checks the delta against the channel's newest base, the serial, the
+      # format and the signature on this run's real artifacts, on pull requests too
+      - name: the channel with this base (dry run, throwaway key)
+        id: chan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get install -y -q minisign
+          mkdir "$RUNNER_TEMP/dry-keys"
+          minisign -G -W -f -p "$RUNNER_TEMP/dry-keys/dry.pub" -s "$RUNNER_TEMP/dry.key" > /dev/null
+          sh scripts/channel-publish "$RUNNER_TEMP/artifacts" uefi-pc --dry-run \
+            --key-file "$RUNNER_TEMP/dry.key" --verify-new-with "$RUNNER_TEMP/dry-keys" | tee "$RUNNER_TEMP/dry.log"
+          if grep -q '^channel-publish: nothing to publish' "$RUNNER_TEMP/dry.log"; then
+            echo "publish=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=yes" >> "$GITHUB_OUTPUT"
+          fi
+          rm -f "$RUNNER_TEMP/dry.key"
+      - name: the new base's streams, for the channel job (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chan.outputs.publish == 'yes'
+        run: |
+          a=$RUNNER_TEMP/artifacts/uefi-pc
+          bid=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["build"])' "$RUNNER_TEMP/uefi-pc-release/release.json")
+          base=$(sed -n 's/^base=//p' "$a/builds/$bid/manifest" | head -n 1)
+          mkdir -p "$RUNNER_TEMP/channel-artifacts/uefi-pc/bases" "$RUNNER_TEMP/channel-artifacts/uefi-pc/builds"
+          cp -a "$a/bases/$base" "$RUNNER_TEMP/channel-artifacts/uefi-pc/bases/"
+          cp -a "$a/builds/$bid" "$RUNNER_TEMP/channel-artifacts/uefi-pc/builds/"
+          ls -lR "$RUNNER_TEMP/channel-artifacts"
+      - name: the new base's streams, uploaded (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chan.outputs.publish == 'yes'
+        uses: actions/upload-artifact@v7
+        with:
+          name: channel-artifacts
+          path: ${{ runner.temp }}/channel-artifacts
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
       - name: the drive compressed, for the publish job (main only)
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: |
@@ -195,3 +251,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/pc-release-publish "$RUNNER_TEMP/uefi-pc-release" --drive "$RUNNER_TEMP/installer-drive" --keep 3
+  # The tested base added to its target's channel (scripts/channel-publish, docs/artifacts.md
+  # "Channels", GlassineOS/boot specs/014-base-updates): signed with the channel key, a
+  # secret of the protected environment `channel` (a reviewer approves each run; only main
+  # may use it). Skipped when the base is the channel's newest already. A newer push to
+  # main cancels a run still waiting for approval; the next run publishes.
+  channel-publish:
+    needs: [pc-release, pc-release-publish]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.pc-release.outputs.publish == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: channel
+    concurrency:
+      group: channel-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get install -y -q minisign
+      - uses: actions/download-artifact@v8
+        with:
+          name: channel-artifacts
+          path: ${{ runner.temp }}/channel-artifacts
+      - name: publish (channel-uefi-pc-stable)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL_MINISIGN_KEY: ${{ secrets.CHANNEL_MINISIGN_KEY }}
+        run: sh scripts/channel-publish "$RUNNER_TEMP/channel-artifacts" uefi-pc

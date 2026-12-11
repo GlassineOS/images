@@ -14,6 +14,13 @@ glassine-deploy
 btrfs-progs
 zstd
 
+# system updates (GlassineOS/boot spec 014, glassine-deploy update): the channel is JSON
+# (jq), signed with minisign, downloaded with curl; the metered-network check is nmcli
+# (networkmanager-cli, below)
+jq
+minisign
+curl
+
 # reboot with a reason (recovery, bootloader) after a clean shutdown (GlassineOS/boot)
 glassine-reboot
 

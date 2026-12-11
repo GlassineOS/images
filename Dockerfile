@@ -499,8 +499,12 @@ COPY --from=recovery-boot /out/ /
 # the system builds its own at boot, glassine-font-cache) and the build day that adding
 # a system account writes into its shadow row (its password is locked, so the date of
 # its last change means nothing).
+# /usr/share/glassine/target: the target this base is built for (GlassineOS/boot spec 014:
+# the device reads it from the base it runs to find its channel).
 FROM device-${DEVICE} AS finish
-RUN : > /etc/machine-id && rm -f /var/log/apk.log \
+ARG DEVICE
+RUN printf '%s\n' "$DEVICE" > /usr/share/glassine/target \
+    && : > /etc/machine-id && rm -f /var/log/apk.log \
     && rm -rf /var/cache/fontconfig/* /var/cache/fontconfig/.[!.]* \
     && for f in /etc/shadow /etc/shadow-; do \
         [ ! -e "$f" ] || sed -i 's/^\([^:]*:[!*][^:]*\):[0-9][0-9]*:/\1::/' "$f"; done

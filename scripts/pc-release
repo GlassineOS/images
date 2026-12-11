@@ -15,12 +15,14 @@
 #   5. scripts/pool-image --kernel: the release folder (the pool image, the kernel set's
 #      parts, the board, the boot modules, the splash, release.json).
 #
-#   scripts/pc-release [--artifacts DIR] [--out DIR] [--no-parent]
+#   scripts/pc-release [--artifacts DIR] [--out DIR] [--no-parent | --parent BASE_ID]
 #
 #   --artifacts DIR  the artifacts folder (default: artifacts/ in the checkout)
 #   --out DIR        the release folder (default: ARTIFACTS/uefi-pc/releases/<build-id>)
 #   --no-parent      the base gets no parent (only its full stream); default: the newest
 #                    build of uefi-pc in ARTIFACTS, if any, so later bases come as deltas
+#   --parent ID      the base to make the delta against: a complete base of uefi-pc in ARTIFACTS
+#                    (CI: the channel's newest base, which `scripts/channel fetch` put there)
 #
 # The work files go to .out/pc-release/ (removed at the end). Prints the release folder
 # as its last line: "pc-release: <dir>". Needs docker (buildx, privileged containers),
@@ -33,6 +35,7 @@ while [ $# -gt 0 ]; do
 	--artifacts) A=$2; shift 2 ;;
 	--out) OUT=$2; shift 2 ;;
 	--no-parent) PARENT=--no-parent; shift ;;
+	--parent) PARENT="--parent $2"; shift 2 ;;
 	*) sed -n 's/^#   //p' "$0" >&2; exit 2 ;;
 	esac
 done
