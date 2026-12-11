@@ -449,3 +449,47 @@ After unpacking, `release.json`'s per-role sha256 check every file (docs: "Relea
   the newest whose tag starts with `uefi-pc-`.
 
 The Note Air's release folders are not published as GitHub Releases.
+
+## Channels
+
+What a device updates its system from (GlassineOS/boot `specs/014-base-updates`, FR-001 to
+FR-006, which owns the file's format). A **channel** is the signed list of one target's bases,
+newest first, one per target and channel name (`stable` for now). `scripts/channel` makes and
+reads it, `scripts/channel-publish` publishes it, `scripts/test-channel-publish.sh` tests both.
+
+| | |
+|---|---|
+| channel release | `channel-<target>-<channel>` (`channel-uefi-pc-stable`), a prerelease with two assets replaced at every publication: `channel.json` and `channel.json.minisig` (minisign, detached). The URL `https://github.com/GlassineOS/images/releases/download/channel-<target>-<channel>/channel.json` never changes |
+| `channel.json` | `format` 1, `target`, `channel`, `serial`, `published` (UTC), `bases`: newest first, each `base`, `uuid` (the received UUID: the base record's `received_uuid`), `parent` (base id or empty), `delta` and `full` (`url`, `size`, `sha256`; either may be absent). No `kernel` yet |
+| base release | `base-<target>-<base-id>`, made by the publisher, assets: `base.btrfs.zst`, `base.from-<parent>.btrfs.zst` (when it has a parent), `record`, `tree.manifest` (the base's files from the artifacts folder). The channel's stream URLs are these assets. Not deleted by the PC release's keep-3 rule (a different tag prefix) |
+| key | minisign, no password; the private half is the secret `CHANNEL_MINISIGN_KEY` of the protected environment `channel` (a reviewer approves each run; only `main` may use it). Public halves: `stages/glassine-common/rootfs/usr/share/glassine/keys/channel/<keyid>.pub`, in every base at `/usr/share/glassine/keys/channel/` (several allowed: a new key is added one release before the old one stops signing). The current key id is `890132DB5D1D5B83` |
+| target file | every base has `/usr/share/glassine/target`, one line, the `DEVICE` it was built for (`uefi-pc`, `onyx-noteair`): the device reads its channel's name from it |
+
+**Publication** (boot-qemu on `main`, after the PC release was tested and published; for
+`uefi-pc`; another target adds its own gate and the same two scripts):
+
+1. The `pc-release` job runs `scripts/channel fetch`: it reads the published channel, checks
+   its signature with the committed keys, and downloads the newest base (full stream,
+   record, content manifest, its delta) into the artifacts folder. That base is the new
+   build's parent (`scripts/pc-release --parent`), so the delta is made against exactly the
+   base devices run (FR-005), never against a rebuild. No channel yet: no parent.
+2. After the QEMU tests, the job runs `scripts/channel-publish --dry-run` with a throwaway
+   key (every run, pull requests too): the delta, the format, the signature.
+3. On `main`, the `channel-publish` job (environment `channel`) runs `scripts/channel-publish`:
+   reads the live channel (signature checked), refuses a base whose delta is not against its
+   newest base, does nothing when the base is the newest already, makes the `serial`
+   the live one + 1, signs, verifies the signature with the committed keys (a secret that
+   doesn't match them stops the job), creates the base release and checks that every file the
+   channel names is an asset of that size, then replaces `channel.json` and
+   `channel.json.minisig`, and only then deletes what the new channel no longer names.
+   Replacing the two assets is not atomic: a device may briefly see a new `channel.json`
+   with the old signature; its check fails and is retried.
+
+**Retention.** The newest base keeps its full stream; in the channel and in its release the
+full stream of every older base goes at the next publication (its delta and `record` stay, so a
+device behind by any number of steps still updates by deltas). A base leaves the chain,
+with its release, only when it is beyond the newest 12 **and** its release was published more
+than 6 months ago (the later of the two rules, FR-003); the chain is cut only at the old end, so it
+stays contiguous, and a base whose age is unknown stays. The PC releases' keep-3 rule (above) is
+untouched; the channel's streams are not in those releases.
+

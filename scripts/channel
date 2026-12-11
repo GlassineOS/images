@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""The channel of a target: the signed, published list of its bases a device updates
+from (GlassineOS/boot specs/014-base-updates; docs/artifacts.md, "Channels").
+
+  scripts/channel fetch  TARGET --artifacts DIR [--channel stable] [--keys DIR] [--repo R] [--download-base URL]
+  scripts/channel update TARGET --artifacts DIR --out DIR [--build ID] [--prev FILE]
+                                [--channel stable] [--keys DIR] [--repo R] [--download-base URL]
+                                [--now TIME] [--ages FILE] [--min-pubs 12] [--min-months 6]
+  scripts/channel verify FILE SIG [--keys DIR]
+
+fetch   the build job's seed: reads the published channel (checked against the public
+        keys), downloads its newest base (record, content manifest, full stream, delta)
+        into ARTIFACTS/TARGET/bases/ so scripts/materialize makes the next base against
+        exactly that base. No channel yet: nothing is downloaded. Prints `parent=<id>`
+        (empty without one) as its last line.
+update  the publisher: the next channel.json from the previous one (--prev, already
+        verified) and a build in ARTIFACTS; writes into OUT: channel.json, upload.list
+        (`name<TAB>path` of the base release's assets) and plan (what to create and
+        delete). Exit 3: the build's base is the channel's newest already; nothing to do.
+verify  exit 0 when SIG is a minisign signature of FILE by one of the keys in DIR.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+KEYS = os.path.join(HERE, '..', 'stages', 'glassine-common', 'rootfs', 'usr', 'share',
+                    'glassine', 'keys', 'channel')
+NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
+TIME = '%Y-%m-%dT%H:%M:%SZ'
+
+
+class Fail(Exception):
+    pass
+
+
+def tag_base(target, base):
+    return f'base-{target}-{base}'
+
+
+def tag_channel(target, channel):
+    return f'channel-{target}-{channel}'
+
+
+def sha256_file(p):
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''):
+            h.update(b)
+    return h.hexdigest()
+
+
+def record(path):
+    """A base record or build manifest: key=value, first line format=1, first match wins."""
+    with open(path) as f:
+        lines = f.read().splitlines()
+    if not lines or lines[0] != 'format=1':
+        raise Fail(f'{path}: first line is not format=1')
+    rec = {}
+    for ln in lines:
+        k, _, v = ln.partition('=')
+        rec.setdefault(k, v)
+    return rec
+
+
+# ---- signatures -------------------------------------------------------------
+
+def verify(path, sig, keys):
+    """True when one of the public keys in the directory signed the file."""
+    pubs = sorted(os.path.join(keys, n) for n in os.listdir(keys) if n.endswith('.pub')) \
+        if os.path.isdir(keys) else []
+    if not pubs:
+        raise Fail(f'{keys}: no public key (*.pub)')
+    for pub in pubs:
+        r = subprocess.run(['minisign', '-V', '-q', '-p', pub, '-m', path, '-x', sig],
+                           capture_output=True)
+        if r.returncode == 0:
+            return True
+    return False
+
+
+# ---- the format -------------------------------------------------------------
+
+def check_stream(what, s):
+    if not (isinstance(s, dict) and isinstance(s.get('url'), str) and s['url']
+            and isinstance(s.get('size'), int) and s['size'] > 0
+            and isinstance(s.get('sha256'), str) and re.fullmatch(r'[0-9a-f]{64}', s['sha256'])):
+        raise Fail(f'{what}: not {{url, size, sha256}}')
+
+
+def check_channel(c, target=None, channel=None):
+    """FR-002, format 1."""
+    if c.get('format') != 1:
+        raise Fail(f'channel format {c.get("format")!r}, not 1')
+    if target and c.get('target') != target:
+        raise Fail(f'channel is for target {c.get("target")!r}, not {target!r}')
+    if channel and c.get('channel') != channel:
+        raise Fail(f'channel is {c.get("channel")!r}, not {channel!r}')
+    if not (isinstance(c.get('serial'), int) and c['serial'] >= 1):
+        raise Fail('channel serial is not an integer of 1 or more')
+    try:
+        datetime.strptime(c.get('published', ''), TIME)
+    except ValueError:
+        raise Fail(f'channel published {c.get("published")!r}: not UTC YYYY-MM-DDTHH:MM:SSZ')
+    bases = c.get('bases')
+    if not isinstance(bases, list) or not bases:
+        raise Fail('channel has no bases')
+    for i, b in enumerate(bases):
+        for k in ('base', 'uuid'):
+            if not (isinstance(b.get(k), str) and b[k]):
+                raise Fail(f'bases[{i}]: no {k}')
+        if not isinstance(b.get('parent', ''), str):
+            raise Fail(f'bases[{i}]: parent is not a string')
+        for k in ('delta', 'full'):
+            if k in b:
+                check_stream(f'bases[{i}].{k}', b[k])
+    if 'full' not in bases[0]:
+        raise Fail('the newest base has no full stream')
+    ids = [b['base'] for b in bases]
+    if len(set(ids)) != len(ids):
+        raise Fail('a base is listed twice')
+
+
+def dump(c):
+    return json.dumps(c, indent=2) + '\n'
+
+
+# ---- download ---------------------------------------------------------------
+
+def default_base(repo):
+    return f'https://github.com/{repo}/releases/download'
+
+
+def get(url, dest=None, tries=3):
+    """The bytes of a URL (to DEST when given: sha256 and size are returned), None on 404."""
+    last = None
+    for _ in range(tries):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                if dest is None:
+                    return r.read()
+                h, n = hashlib.sha256(), 0
+                with open(dest, 'wb') as f:
+                    for b in iter(lambda: r.read(1 << 20), b''):
+                        f.write(b)
+                        h.update(b)
+                        n += len(b)
+                return h.hexdigest(), n
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            last = e
+        except FileNotFoundError:
+            return None
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, FileNotFoundError):
+                return None
+            last = e
+        except OSError as e:
+            last = e
+    raise Fail(f'{url}: {last}')
+
+
+def cmd_fetch(o):
+    target, adir, keys = o['target'], o['artifacts'], o['keys']
+    base = o['download_base']
+    url = f'{base}/{tag_channel(target, o["channel"])}/channel.json'
+    with tempfile.TemporaryDirectory() as w:
+        raw = get(url)
+        if raw is None:
+            print(f'channel: no channel at {url}: the base gets no parent')
+            print('parent=')
+            return 0
+        sig = get(url + '.minisig')
+        if sig is None:
+            raise Fail(f'{url}.minisig: no signature beside the channel')
+        cj, cs = os.path.join(w, 'channel.json'), os.path.join(w, 'channel.json.minisig')
+        open(cj, 'wb').write(raw)
+        open(cs, 'wb').write(sig)
+        if not verify(cj, cs, keys):
+            raise Fail(f'{url}: the signature is not one of the channel keys')
+        c = json.loads(raw)
+        check_channel(c, target, o['channel'])
+        head = c['bases'][0]
+        ident = head['base']
+        if not NAME.fullmatch(ident):
+            raise Fail(f'{ident!r}: not a base name')
+        print(f'channel: serial {c["serial"]}, published {c["published"]}, newest base {ident}')
+        bdir = os.path.join(adir, target, 'bases', ident)
+        if os.path.isdir(bdir):
+            print(f'channel: {bdir} is there already; not downloaded again')
+            print(f'parent={ident}')
+            return 0
+        stage = os.path.join(adir, target, 'bases', f'.incoming-{os.getpid()}')
+        shutil.rmtree(stage, ignore_errors=True)
+        os.makedirs(stage)
+        try:
+            want = {'base.btrfs.zst': head['full']}
+            if 'delta' in head:
+                want[os.path.basename(head['delta']['url'])] = head['delta']
+            side = {}
+            for name, s in want.items():
+                if s['url'] != f'{base}/{tag_base(target, ident)}/{name}':
+                    raise Fail(f'{name}: the channel names another place, {s["url"]}')
+            for name in ('record', 'tree.manifest'):
+                got = get(f'{base}/{tag_base(target, ident)}/{name}', os.path.join(stage, name))
+                if got is None:
+                    raise Fail(f'{base}/{tag_base(target, ident)}/{name}: not there')
+                side[name] = got
+            for name, s in want.items():
+                got = get(s['url'], os.path.join(stage, name))
+                if got is None:
+                    raise Fail(f'{s["url"]}: not there')
+                if got != (s['sha256'], s['size']):
+                    raise Fail(f'{name}: sha256/size {got[0]} {got[1]} differ from the channel')
+                print(f'channel: {name} {got[1]} bytes, sha256 ok')
+            rec = record(os.path.join(stage, 'record'))
+            if rec.get('base') != ident or rec.get('received_uuid') != head['uuid'] \
+                    or rec.get('stream_sha256') != head['full']['sha256']:
+                raise Fail('record: not the base the channel names (base, received_uuid, stream_sha256)')
+            if rec.get('delta') and (rec['delta'] not in want
+                                     or rec.get('delta_sha256') != want[rec['delta']]['sha256']):
+                raise Fail('record: its delta is not the one the channel names')
+            os.rename(stage, bdir)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+    print(f'parent={ident}')
+    return 0
+
+
+# ---- update -----------------------------------------------------------------
+
+def months_before(t, m):
+    y, mo = t.year, t.month - m
+    while mo < 1:
+        y, mo = y - 1, mo + 12
+    day = min(t.day, 28)
+    return t.replace(year=y, month=mo, day=day)
+
+
+def age_of(repo, target, ident, ages):
+    """When the base's release was published (datetime), or None when unknown."""
+    if ages is not None:
+        v = ages.get(ident)
+    else:
+        r = subprocess.run(['gh', 'release', 'view', tag_base(target, ident), '-R', repo,
+                            '--json', 'publishedAt', '--jq', '.publishedAt'],
+                           capture_output=True, text=True)
+        v = r.stdout.strip() if r.returncode == 0 else None
+    try:
+        return datetime.strptime(v, TIME).replace(tzinfo=timezone.utc) if v else None
+    except ValueError:
+        return None
+
+
+def trim(bases, now, min_pubs, min_months, old_enough):
+    """The entries to keep: the newest MIN_PUBS always; beyond them an entry goes only when
+    it is older than MIN_MONTHS (OLD_ENOUGH(base) says so), and then it and every older
+    one go: the chain stays contiguous. An entry whose age is unknown stays."""
+    for i, b in enumerate(bases):
+        if i >= min_pubs and old_enough(b['base']):
+            return bases[:i], bases[i:]
+    return bases, []
+
+
+def cmd_update(o):
+    target, adir = o['target'], o['artifacts']
+    base = o['download_base']
+    if o['build']:
+        bid = o['build']
+    else:
+        ids = sorted(n for n in os.listdir(os.path.join(adir, target, 'builds')) if not n.startswith('.'))
+        if not ids:
+            raise Fail(f'{adir}/{target}: no build records')
+        bid = ids[-1]
+    m = record(os.path.join(adir, target, 'builds', bid, 'manifest'))
+    if m.get('trial') not in ('no',):
+        raise Fail(f'build {bid} is a trial (trial={m.get("trial")}): never published')
+    ident = m['base']
+    bdir = os.path.join(adir, target, 'bases', ident)
+    rec = record(os.path.join(bdir, 'record'))
+    if rec['base'] != ident or rec.get('received_uuid') != m.get('received_uuid'):
+        raise Fail(f'build {bid} and its base record disagree')
+
+    prev = None
+    if o['prev']:
+        with open(o['prev']) as f:
+            prev = json.load(f)
+        check_channel(prev, target, o['channel'])
+        head = prev['bases'][0]
+        if head['uuid'] == rec['received_uuid'] or head['base'] == ident:
+            print(f'channel: {ident} is the newest base of serial {prev["serial"]} already; nothing to publish')
+            return 3
+        if any(b['base'] == ident or b['uuid'] == rec['received_uuid'] for b in prev['bases']):
+            raise Fail(f'{ident} is in the channel already, but not as its newest base')
+        if rec.get('parent') != head['base'] or not rec.get('delta'):
+            raise Fail(f'the delta of {ident} is not against the channel\'s newest base {head["base"]} '
+                       f'(its parent is {rec.get("parent")!r}): FR-005; build it against that base')
+    files = {'record': os.path.join(bdir, 'record'),
+             'tree.manifest': os.path.join(bdir, 'tree.manifest'),
+             'base.btrfs.zst': os.path.join(bdir, 'base.btrfs.zst')}
+    if rec.get('delta'):
+        files[rec['delta']] = os.path.join(bdir, rec['delta'])
+    for n, p in files.items():
+        if not os.path.isfile(p):
+            raise Fail(f'{p}: missing')
+    sums = {n: sha256_file(p) for n, p in files.items()}
+    if sums['base.btrfs.zst'] != rec['stream_sha256']:
+        raise Fail('the full stream is not the one its record names')
+    if rec.get('delta') and sums[rec['delta']] != rec.get('delta_sha256'):
+        raise Fail('the delta is not the one its record names')
+
+    def stream(name):
+        return {'url': f'{base}/{tag_base(target, ident)}/{name}',
+                'size': os.path.getsize(files[name]), 'sha256': sums[name]}
+    entry = {'base': ident, 'uuid': rec['received_uuid'], 'parent': rec.get('parent', '')}
+    if rec.get('delta'):
+        entry['delta'] = stream(rec['delta'])
+    entry['full'] = stream('base.btrfs.zst')
+
+    now = o['now'] or datetime.now(timezone.utc).strftime(TIME)
+    now_t = datetime.strptime(now, TIME).replace(tzinfo=timezone.utc)
+    bases = [entry]
+    plan = [f'create-release {tag_base(target, ident)}']
+    if prev:
+        old = []
+        for b in prev['bases']:
+            b = dict(b)
+            if 'full' in b:   # only the newest base keeps its full stream
+                del b['full']
+                plan.append(f'drop-full {tag_base(target, b["base"])} {"base.btrfs.zst"}')
+            old.append(b)
+        bases += old
+    ages = None
+    if o['ages']:
+        with open(o['ages']) as f:
+            ages = json.load(f)
+    limit = months_before(now_t, o['min_months'])
+
+    def old_enough(b):
+        t = age_of(o['repo'], target, b, ages)
+        return t is not None and t < limit
+    bases, dropped = trim(bases, now_t, o['min_pubs'], o['min_months'], old_enough)
+    # a dropped entry's release goes whole: its deltas are not in the chain any more
+    drop_tags = {tag_base(target, b['base']) for b in dropped}
+    plan = [p for p in plan if p.split()[0] != 'drop-full' or p.split()[1] not in drop_tags]
+    plan += [f'drop-release {t}' for t in sorted(drop_tags)]
+    chan = {'format': 1, 'target': target, 'channel': o['channel'],
+            'serial': (prev['serial'] + 1) if prev else 1, 'published': now, 'bases': bases}
+    check_channel(chan, target, o['channel'])
+    os.makedirs(o['out'], exist_ok=True)
+    with open(os.path.join(o['out'], 'channel.json'), 'w') as f:
+        f.write(dump(chan))
+    with open(os.path.join(o['out'], 'upload.list'), 'w') as f:
+        for n in sorted(files):
+            f.write(f'{n}\t{files[n]}\n')
+    with open(os.path.join(o['out'], 'plan'), 'w') as f:
+        f.write(''.join(p + '\n' for p in plan))
+    print(f'channel: {target}/{o["channel"]} serial {chan["serial"]}: {ident} on top of '
+          f'{len(bases) - 1} older base(s); {len(dropped)} dropped')
+    return 0
+
+
+# ---- main -------------------------------------------------------------------
+
+def parse(argv):
+    o = {'artifacts': None, 'channel': 'stable', 'keys': os.path.normpath(KEYS),
+         'repo': os.environ.get('GITHUB_REPOSITORY', 'GlassineOS/images'), 'download_base': None,
+         'out': None, 'build': None, 'prev': None, 'now': None, 'ages': None,
+         'min_pubs': 12, 'min_months': 6}
+    opts = {'--artifacts': 'artifacts', '--channel': 'channel', '--keys': 'keys', '--repo': 'repo',
+            '--download-base': 'download_base', '--out': 'out', '--build': 'build', '--prev': 'prev',
+            '--now': 'now', '--ages': 'ages', '--min-pubs': 'min_pubs', '--min-months': 'min_months'}
+    pos = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in opts:
+            if i + 1 >= len(argv):
+                raise Fail(f'{a}: no value')
+            v = argv[i + 1]
+            o[opts[a]] = int(v) if a in ('--min-pubs', '--min-months') else v
+            i += 2
+        elif a.startswith('-'):
+            raise Fail(f'unknown option {a}')
+        else:
+            pos.append(a)
+            i += 1
+    o['pos'] = pos
+    if not o['download_base']:
+        o['download_base'] = default_base(o['repo'])
+    return o
+
+
+def main(argv):
+    if not argv or argv[0] in ('-h', '--help'):
+        print(__doc__)
+        return 2
+    verb, o = argv[0], parse(argv[1:])
+    pos = o['pos']
+    try:
+        if verb == 'verify':
+            if len(pos) != 2:
+                raise Fail('verify FILE SIG')
+            return 0 if verify(pos[0], pos[1], o['keys']) else 1
+        if len(pos) != 1 or not NAME.fullmatch(pos[0]):
+            raise Fail(f'{verb} TARGET')
+        o['target'] = pos[0]
+        if not o['artifacts']:
+            raise Fail('--artifacts DIR')
+        if verb == 'fetch':
+            return cmd_fetch(o)
+        if verb == 'update':
+            if not o['out']:
+                raise Fail('--out DIR')
+            return cmd_update(o)
+        raise Fail(f'unknown verb {verb!r}')
+    except Fail as e:
+        print(f'channel: {e}', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

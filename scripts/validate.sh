@@ -123,6 +123,11 @@ if [ -x /usr/sbin/glassine-session ] && [ -x /usr/bin/glassine-setup ]; then
 fi
 # a switch carries what this list names (GlassineOS/boot docs/deployments.md)
 [ -s /usr/share/glassine/migrate.list ] || no "no migrate list (/usr/share/glassine/migrate.list)"
+# system updates (GlassineOS/boot spec 014): the target the base is built for, one line, and
+# at least one public channel key (named <keyid>.pub, minisign's)
+[ "$(wc -l 2>/dev/null < /usr/share/glassine/target)" = 1 ] && grep -Eq '^[a-z0-9][a-z0-9-]*$' /usr/share/glassine/target \
+	|| no "/usr/share/glassine/target is not one line naming a target"
+ls /usr/share/glassine/keys/channel/*.pub >/dev/null 2>&1 || no "no channel key (/usr/share/glassine/keys/channel/*.pub)"
 # the device's partitions agree: glassine-deploy's system and data partitions
 # (deploy.conf), when it names them by partition label, are the ones the initramfs
 # mounts (board.conf)
