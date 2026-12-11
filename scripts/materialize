@@ -173,8 +173,9 @@ def kernel_fit(kdir, target, base_needs, boot_commit, boot_image=True):
         if boot_commit is not None and ird.get('commit') != boot_commit:
             raise Fail(f'the initramfs is from boot {ird.get("commit")}, the pinned boot commit is {boot_commit}')
         provides = words(km.get('provides', ''))
+        predates = not km.get('features')   # a kernel manifest without a features value predates the table: it covers everything (boot docs/kernel-artifacts.md)
         for who, needs in (('initramfs', words(ird.get('needs', ''))), ('base', base_needs)):
-            if needs - provides:
+            if needs - provides and not predates:
                 raise Fail(f'the kernel {rel} does not provide what the {who} needs: {sorted(needs - provides)}')
         print(f'materialize: kernel fit: {rel}, initramfs {ird_id} (no boot image); needs covered')
         return {'release': rel, 'bootimg': '', 'initramfs': ird_id, 'boot_commit': ird.get('commit', ''),
@@ -211,8 +212,9 @@ def kernel_fit(kdir, target, base_needs, boot_commit, boot_image=True):
         raise Fail(f'the initramfs is from boot {ird.get("commit")}, the pinned boot commit is {boot_commit}')
     # boot's rule 1 and the base's coverage: always checked; empty lists pass
     provides = words(km.get('provides', ''))
+    predates = not km.get('features')   # a kernel manifest without a features value predates the table: covers everything
     for who, needs in (('initramfs', words(ird.get('needs', ''))), ('base', base_needs)):
-        if needs - provides:
+        if needs - provides and not predates:
             raise Fail(f'the kernel {rel} does not provide what the {who} needs: {sorted(needs - provides)}')
     print(f'materialize: kernel fit: {rel}, boot image {img}, initramfs {sel["initramfs"]}, '
           f'dtb {sel["dtb"]}; needs covered')

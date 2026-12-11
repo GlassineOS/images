@@ -344,14 +344,14 @@ def release_tag(kdir):
                        capture_output=True, text=True)
     if p.returncode != 0:
         raise RuntimeError(p.stderr.strip())
-    rel, tid = p.stdout.split()
+    rel, tid, old = p.stdout.split()
     if reg.release_ref(rel) is None:
         raise RuntimeError(f'release {rel!r} can\'t be a registry tag')
     have = reg.lookup_release(rel)
     if have['state'] == 'error':
         raise RuntimeError(f'can\'t tell whether release {rel} is published: {have["why"]}')
     if have['state'] == 'published':
-        if have['tree'] != tid:
+        if have['tree'] not in (tid, old):   # old: this tree before the feature table (kernel-release-check, predating)
             raise RuntimeError(f'release {rel} is published ({have["ref"]}) with tree {have["tree"]}, '
                                f'this export has {tid}: a tree never changes under one release')
         return {'release': rel, 'release.tree': tid}, ()
