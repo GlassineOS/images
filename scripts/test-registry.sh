@@ -99,6 +99,7 @@ edit('the boot stage\'s instructions', 'Dockerfile', sub('DEVICE=$DEVICE CMDLINE
 edit('the base\'s last stages', 'Dockerfile', sub('FROM validation AS base-export', 'FROM validation AS base-export\nRUN true'), [])
 edit('a comment in a kernel stage', 'Dockerfile', sub('# One device\'s tree, from DTB_COMMIT', '# Another comment\n# One device\'s tree, from DTB_COMMIT'), [])
 edit('the kernel stage files', 'stages/kernel-sdm660/build.config', append('CONFIG_X=y\n'), [K, B])
+edit('the feature table the kernels derive from', 'scripts/kernel-features/kernel-features', append('# x\n'), [K, I, B])
 edit('the kernel build script', 'scripts/kernel.sh', append('# x\n'), [K, D, B])
 edit('the fetch script', 'scripts/git-fetch.sh', append('# x\n'), [K, D, I, B])
 edit('the initramfs packages', 'stages/initramfs/packages', append('# x\n'), [I, B])

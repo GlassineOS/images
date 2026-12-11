@@ -24,8 +24,18 @@ mv /tmp/initramfs.cpio.gz "$o/$id.cpio.gz"
 rm -rf /tmp/b
 fmt=$(sed -n 's/^GS_FORMAT_SUPPORTED=\([0-9]*\).*/\1/p' $B/lib/glassine-state.sh)
 [ -n "$fmt" ] || die "no GS_FORMAT_SUPPORTED in lib/glassine-state.sh"
-# needs and features: GlassineOS/boot has no conf/kernel-features yet
-printf 'format=1\ncommit=%s\nsha256=%s\nstate_format=%s\nneeds=\nfeatures=\n' \
-	"$COMMIT" "$sha" "$fmt" > "$o/$id.manifest"
+# features: the version of boot's feature table at this commit; needs: none declared yet
+# (what the initramfs itself needs from a kernel is boot's to name in its sources)
+ftab=$B/conf/kernel-features
+# the kernels derive provides from scripts/kernel-features, a copy of boot's table (so a
+# boot bump that leaves the table alone rebuilds no kernel): it must be boot's at this commit
+for f in conf/kernel-features lib/glassine-kernel-features; do
+	cmp -s "$B/$f" "/run/features/${f##*/}" \
+		|| die "scripts/kernel-features/${f##*/} differs from boot's $f at $COMMIT: copy it from there"
+done
+[ -r "$ftab" ] || die "no $ftab"
+feat=$(sh $B/lib/glassine-kernel-features check "$ftab") || die "the feature table is not valid"
+printf 'format=1\ncommit=%s\nsha256=%s\nstate_format=%s\nneeds=\n%s\n' \
+	"$COMMIT" "$sha" "$fmt" "$feat" > "$o/$id.manifest"
 chmod 644 $o/*; find /out -exec touch -h -d @0 {} +
 cat "$o/$id.manifest"

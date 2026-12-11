@@ -67,8 +67,10 @@ received UUIDs. Then the build record. Everything is written in a staging direct
 under a .tmp name and renamed into place once complete; the build record comes last.
 Each step's time is printed (time <step> <seconds>).
 
-The base manifest's needs and features are empty: GlassineOS/boot has no feature table
-yet (conf/kernel-features), so there is nothing to derive them from.
+The base manifest's needs are the feature names (GlassineOS/boot's conf/kernel-features)
+listed in the kernel-needs files of the chain's stages (stages/<name>/kernel-needs: words,
+# comments), each once, in the chain's order; its features is the table's version, taken
+from the pinned initramfs's manifest. Both are empty when no stage has such a file.
 
 Host lock (FR-003): flock on $XDG_RUNTIME_DIR/glassine-images-materialize.lock, or on
 ARTIFACTS/.lock when XDG_RUNTIME_DIR is unset. It serializes the materializations of one
@@ -132,6 +134,23 @@ def words(v):
     return set(v.split())
 
 
+def chain_needs(chain, stages_dir):
+    """The base manifest's needs: the feature names in each chain stage's kernel-needs
+    file (words; # starts a comment), each once, in the chain's order."""
+    out = []
+    for n in chain:
+        path = os.path.join(stages_dir, n, 'kernel-needs')
+        if not os.path.isfile(path):
+            continue
+        with open(path) as f:
+            for w in re.sub(r'#.*', '', f.read()).split():
+                if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', w):
+                    raise Fail(f'{path}: {w!r} is not a feature name')
+                if w not in out:
+                    out.append(w)
+    return ' '.join(out)
+
+
 def kernel_fit(kdir, target, base_needs, boot_commit, boot_image=True):
     """FR-020's base and kernel fit, on the kernel-side exports. A target without a boot
     image (boot_image False: a PC, whose kernel set the installer and the running system
@@ -154,12 +173,14 @@ def kernel_fit(kdir, target, base_needs, boot_commit, boot_image=True):
         if boot_commit is not None and ird.get('commit') != boot_commit:
             raise Fail(f'the initramfs is from boot {ird.get("commit")}, the pinned boot commit is {boot_commit}')
         provides = words(km.get('provides', ''))
+        predates = not km.get('features')   # a kernel manifest without a features value predates the table: it covers everything (boot docs/kernel-artifacts.md)
         for who, needs in (('initramfs', words(ird.get('needs', ''))), ('base', base_needs)):
-            if needs - provides:
+            if needs - provides and not predates:
                 raise Fail(f'the kernel {rel} does not provide what the {who} needs: {sorted(needs - provides)}')
         print(f'materialize: kernel fit: {rel}, initramfs {ird_id} (no boot image); needs covered')
         return {'release': rel, 'bootimg': '', 'initramfs': ird_id, 'boot_commit': ird.get('commit', ''),
-                'km_path': km_path, 'br_path': None, 'sel_path': None}
+                'km_path': km_path, 'br_path': None, 'sel_path': None,
+                'features': ird.get('features', '')}
     sel_path = os.path.join(kdir, 'select', target)
     if not os.path.isfile(sel_path):
         raise Fail(f'{sel_path}: no select record for {target}')
@@ -191,13 +212,15 @@ def kernel_fit(kdir, target, base_needs, boot_commit, boot_image=True):
         raise Fail(f'the initramfs is from boot {ird.get("commit")}, the pinned boot commit is {boot_commit}')
     # boot's rule 1 and the base's coverage: always checked; empty lists pass
     provides = words(km.get('provides', ''))
+    predates = not km.get('features')   # a kernel manifest without a features value predates the table: covers everything
     for who, needs in (('initramfs', words(ird.get('needs', ''))), ('base', base_needs)):
-        if needs - provides:
+        if needs - provides and not predates:
             raise Fail(f'the kernel {rel} does not provide what the {who} needs: {sorted(needs - provides)}')
     print(f'materialize: kernel fit: {rel}, boot image {img}, initramfs {sel["initramfs"]}, '
           f'dtb {sel["dtb"]}; needs covered')
     return {'release': rel, 'bootimg': img, 'boot_commit': ird.get('commit', ''),
-            'km_path': km_path, 'br_path': br_path, 'sel_path': sel_path}
+            'km_path': km_path, 'br_path': br_path, 'sel_path': sel_path,
+            'features': ird.get('features', '')}
 
 
 def build_info(path, inputs):
@@ -408,15 +431,17 @@ def main(argv):
         s = git(repo, 'status', '--porcelain')
         info['images_clean'] = '' if s is None else ('yes' if not s.strip() else 'no')
     why = trial_reasons(info, inputs, args, defaults)
-    # no feature table exists yet (GlassineOS/boot conf/kernel-features): needs and
-    # features stay empty until it does
-    needs, features = '', ''
+    # the base's needs: the feature names (GlassineOS/boot's conf/kernel-features) the
+    # chain's stages list in their kernel-needs files, once each, in the chain's order;
+    # features: the table's version, as the pinned initramfs build read it (below)
+    needs = chain_needs(chain, stages_dir)
     print(f'materialize: chain {" → ".join(chain)}, locks {locks}')
 
     # a target whose exports (its target file's exports=) have no boot image: a PC
     texp = next((ln[8:] for ln in tlines if ln.startswith('exports=')), '').split()
     boot_image = not texp or 'boot-export' in texp
     k = kernel_fit(kdir, target, words(needs), args.get('BOOT_COMMIT'), boot_image)
+    features = k['features']
 
     lock = take_lock(adir)
     try:

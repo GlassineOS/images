@@ -114,6 +114,7 @@ ARG JOBS
 RUN --mount=type=bind,from=linux-sdm660-src,source=/src/linux,target=/src/linux \
     --mount=type=bind,source=stages/kernel-sdm660,target=/run/stage \
     --mount=type=bind,from=firmware-sdm660,target=/run/firmware \
+    --mount=type=bind,source=scripts/kernel-features,target=/run/features \
     --mount=type=bind,source=scripts/kernel.sh,target=/run/kernel.sh \
     --mount=type=cache,id=${KCACHE}-${KERNEL_BUILD_DIGEST},target=/cache,sharing=locked \
     REPO=$LINUX COMMIT=$LINUX_SDM660 BUILDER=$KERNEL_BUILD_IMAGE@$KERNEL_BUILD_DIGEST JOBS=$JOBS sh /run/kernel.sh build
@@ -168,6 +169,7 @@ RUN --mount=type=bind,source=stages/kernel-stable,target=/run/stage \
 # tag afterwards, scripts/kernel-lock.sh), so the tree is laid out only on a check build.
 ARG LINUX_FIRMWARE_TAG
 RUN --mount=type=bind,source=scripts/kernel-package.sh,target=/run/kernel-package.sh \
+    --mount=type=bind,source=scripts/kernel-features,target=/run/features \
     --mount=type=bind,from=firmware-licenses-pc,source=/out,target=/run/firmware-licenses \
     if [ "$LOCK" = refresh ]; then mkdir -p /out; \
     else FIRMWARE_TAG=$LINUX_FIRMWARE_TAG sh /run/kernel-package.sh linux-stable /boot/vmlinuz-stable; fi
@@ -189,6 +191,7 @@ ARG JOBS
 RUN --mount=type=bind,from=linux-sdm660-src,source=/src/linux,target=/src/linux \
     --mount=type=bind,source=stages/kernel-sdm660recovery,target=/run/stage \
     --mount=type=tmpfs,target=/run/firmware \
+    --mount=type=bind,source=scripts/kernel-features,target=/run/features \
     --mount=type=bind,source=scripts/kernel.sh,target=/run/kernel.sh \
     --mount=type=cache,id=${RKCACHE}-${KERNEL_BUILD_DIGEST},target=/cache,sharing=locked \
     REPO=$LINUX COMMIT=$LINUX_SDM660 BUILDER=$KERNEL_BUILD_IMAGE@$KERNEL_BUILD_DIGEST JOBS=$JOBS sh /run/kernel.sh build
@@ -382,6 +385,7 @@ RUN --mount=type=bind,source=stages/initramfs,target=/run/stage \
 # declared after the tools, so a new boot commit doesn't reinstall them
 ARG BOOT_COMMIT
 RUN --mount=type=bind,from=boot-src,source=/src/boot,target=/src/boot \
+    --mount=type=bind,source=scripts/kernel-features,target=/run/features \
     --mount=type=bind,source=scripts/initramfs.sh,target=/run/initramfs.sh \
     COMMIT=$BOOT_COMMIT sh /run/initramfs.sh
 

@@ -1,0 +1,16 @@
+# The kernel feature table (docs/kernel-artifacts.md, "Feature names"). A base may need a
+# feature from the kernel; a kernel build shows that it has one by its .config.
+#
+# First line: features=<N>, the table's version. It only counts additions.
+# One feature per line:   NAME  OPTION=VALUE [OPTION=VALUE ...]
+#   NAME    lower case letters, digits and '-'. A name keeps its meaning forever: a new
+#           feature gets a new name, a dropped one is never reused.
+#   OPTION  a kernel config option (CONFIG_...). VALUE: y (built in), m (a module), or
+#           y|m (either). Every OPTION=VALUE on the line must hold in the .config; an
+#           option the .config doesn't set holds no value.
+# The build derives `provides` from this table (lib/glassine-kernel-features); nobody
+# writes it by hand.
+features=1
+btrfs           CONFIG_BTRFS_FS=y|m
+overlayfs       CONFIG_OVERLAY_FS=y|m
+zram-writeback  CONFIG_ZRAM=y|m CONFIG_ZRAM_WRITEBACK=y

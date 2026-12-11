@@ -120,6 +120,16 @@ check "release check: the same tree passes"                         '[ $rc = 0 ]
 # the same files without the hard link: the same tree
 mkk "$O/k1b" one; rm "$O/k1b/modules/$REL/firmware/intel/fw-link.bin"; cp "$O/k1b/modules/$REL/firmware/intel/fw.bin" "$O/k1b/modules/$REL/firmware/intel/fw-link.bin"
 check "release check: hard links and owners don't count"            '[ "$($RC --tree "$O/k1")" = "$($RC --tree "$O/k1b")" ]'
+# a tree published before kernel.manifest carried the feature table: the same files with
+# provides= and features= filled in are the same tree; other changes still fail
+mkk "$O/k1t" one; printf 'format=1\nrelease=%s\nprovides=btrfs overlayfs\nfeatures=1\n' "$REL" > "$O/k1t/modules/$REL/kernel.manifest"
+mkdir -p "$O/art3/modules"
+python3 -I "$P/scripts/tree-manifest.py" "$O/k1/modules/$REL" | sed 's/^\([^ ]* [^ ]*\) [0-9]*:[0-9]* /\1 0:0 /' > "$O/art3/modules/$REL.manifest"
+printf 'format=1\nrelease=%s\nprovides=\nfeatures=\n' "$REL" > "$O/k1/modules/$REL/kernel.manifest"
+python3 -I "$P/scripts/tree-manifest.py" "$O/k1/modules/$REL" | sed 's/^\([^ ]* [^ ]*\) [0-9]*:[0-9]* /\1 0:0 /' > "$O/art3/modules/$REL.manifest"
+$RC "$O/k1t" --artifacts "$O/art3" --no-registry > "$O/rc6.out" 2>&1 && rc=0 || rc=$?
+check "release check: provides and features filled in since publication: the same tree" '[ $rc = 0 ]'
+check "release check: --tree names the tree before the table" '[ "$($RC --tree "$O/k1t" | cut -d" " -f3)" = "$($RC --tree "$O/k1" | cut -d" " -f2)" ]'
 mkk "$O/k2" two
 $RC "$O/k2" --artifacts "$A" --no-registry > "$O/rc2.out" 2>&1 && rc=0 || rc=$?
 check "release check: only the firmware changed: fails, naming the release" '[ $rc = 1 ] && grep -q "release $REL: .* holds another tree" "$O/rc2.out" && grep -q "kernel-lock.sh" "$O/rc2.out"'

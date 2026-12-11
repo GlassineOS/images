@@ -1,0 +1,4 @@
+# What every GlassineOS system needs from its kernel (GlassineOS/boot, conf/kernel-features):
+# a deployment is an overlay on a btrfs system partition.
+btrfs
+overlayfs

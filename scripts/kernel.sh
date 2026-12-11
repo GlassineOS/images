@@ -12,8 +12,9 @@
 #   kernel.sh dtb     one device's tree: /out/boot/dtb/<device>@<id>.dtb + .manifest
 #
 # Mounts: /src/linux the source at the pinned commit, with its shallow .git (read-only),
-# /run/stage the kernel stage's directory, /run/firmware the firmware stage and /cache the
-# build cache (build), /run/target the device's target description (dtb). Environment:
+# /run/stage the kernel stage's directory, /run/firmware the firmware stage, /run/features
+# boot's kernel-features table and glassine-kernel-features and /cache the build cache
+# (build), /run/target the device's target description (dtb). Environment:
 # REPO and COMMIT (the pinned source), BUILDER (the kernel-build image as
 # <image>@sha256:<digest>, build), DEVICE (dtb), JOBS.
 set -eu
@@ -176,8 +177,11 @@ build() {
 	ms=$(cd "$o" && find . -path ./firmware -prune -o -type f ! -path ./Image.gz -print \
 		| sed 's|^\./||' | LC_ALL=C sort | while read -r f; do printf '%s %s\n' "$f" "$(sha "$f")"; done \
 		| sha256sum | cut -c1-64)
-	# provides and features come from GlassineOS/boot's conf/kernel-features, which
-	# doesn't exist yet: both stay empty until it does
+	# provides and features come from GlassineOS/boot's conf/kernel-features (mounted in
+	# /run/features with its deriver) applied to the final .config
+	[ -r /run/features/kernel-features ] || die "no feature table in /run/features"
+	feat=$(sh /run/features/glassine-kernel-features derive /run/features/kernel-features /cache/obj/.config) \
+		|| die "the feature table doesn't derive from the .config"
 	cat > "$o/kernel.manifest" <<-EOF
 	format=1
 	release=$rel
@@ -188,8 +192,7 @@ build() {
 	image_sha256=$(sha "$o/Image.gz")
 	modules_sha256=$ms
 	firmware=$fw
-	provides=
-	features=
+	$feat
 	EOF
 	rm -rf /tmp/mod /tmp/want
 	settle /out

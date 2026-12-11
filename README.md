@@ -49,6 +49,7 @@ A stage lives in `stages/<stage>/`:
 | `lock.x86_64` | the same on x86-64, for a stage built there (`alpine`, `glassine-common`, `desktop`, `device-uefi-pc`, `initramfs`, `kernel-stable`) |
 | `rootfs/` | files copied over the tree (any stage). None may belong to a package |
 | `expect` | a device stage's values its finished tree must hold, `FILE KEY=VALUE` per line (the file read as its programs read it); the validation stage checks them. The Note Air's: the partitions and the userdata reserve in `/etc/glassine/deploy.conf` |
+| `kernel-needs` | the kernel features the stage's packages need (names from GlassineOS/boot's `conf/kernel-features`, words, `#` comments). The base manifest's `needs` are these across the build's chain; the build refuses a kernel that doesn't provide them. A kernel's `provides` comes from the same table applied to its `.config` (`glassine-kernel-features derive`), taken from `scripts/kernel-features/`, a copy of boot's table and deriver that `initramfs.sh` checks equals boot's at `BOOT_COMMIT` (copy it when the table changes: only then do the kernels rebuild) |
 
 **What goes where:** behavior goes in packages, which upgrade live. Configuration and
 seeds go in a stage's `rootfs/` and change only with a new base. Applications aren't in

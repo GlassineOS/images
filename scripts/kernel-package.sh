@@ -36,8 +36,8 @@
 # compiles), and scripts/kernel-check, which checks a compiled arm64 kernel, doesn't
 # apply. image_sha256, modules_sha256 (over the same lines as kernel.sh's, the image
 # and firmware/ left out; microcode/ is in it), firmware (each file of firmware/ as
-# name@sha256-16, sorted by bytes; a space in a name as %20, a % as %25), provides and features (empty) are as kernel.sh
-# writes them.
+# name@sha256-16, sorted by bytes; a space in a name as %20, a % as %25), provides and features (from
+# the package's /boot/config-<release>, empty when it has none) are as kernel.sh writes them.
 set -eu
 die() { echo "kernel-package.sh: $*" >&2; exit 1; }
 [ $# = 2 ] || die "usage: kernel-package.sh PACKAGE IMAGE"
@@ -101,6 +101,14 @@ tab=$(printf '\t') nl=$(printf '\nx'); nl=${nl%x}
 fw=$(cd "$o/firmware" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do
 	printf '%s@%s\n' "$(printf '%s' "$f" | sed 's/%/%25/g; s/ /%20/g')" "$(sha "$f" | cut -c1-16)"; done \
 	| tr '\n' ' ' | sed 's/ $//')
+# provides and features: boot's feature table applied to the package's /boot/config-<release>
+# (the package's own configuration; without one, nothing is provided)
+feat=$(printf 'provides=\nfeatures=')
+if [ -r "/boot/config-$rel" ]; then
+	[ -r /run/features/kernel-features ] || die "no feature table in /run/features"
+	feat=$(sh /run/features/glassine-kernel-features derive /run/features/kernel-features "/boot/config-$rel") \
+		|| die "the feature table doesn't derive from /boot/config-$rel"
+fi
 cat > "$o/kernel.manifest" <<EOF
 format=1
 release=$rel
@@ -109,8 +117,7 @@ image=vmlinuz
 image_sha256=$(sha "$o/vmlinuz")
 modules_sha256=$ms
 firmware=$fw
-provides=
-features=
+$feat
 EOF
 chmod -R u+rwX,go+rX,go-w /out
 find /out -exec touch -h -d @0 {} +
