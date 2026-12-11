@@ -10,6 +10,7 @@
 # held with it by the lock refresh, and one release, one tree) and
 # scripts/test-keep-updates.sh (KEEP_UPDATES derived from made-up device descriptions) and
 # scripts/test-quiet-console.sh (a PC's silent start: its inittab and glassine-rc).
+# scripts/test-flatpak-update.sh (the hourly Flatpak job's policy, with stand-in flatpak).
 name: host-tests
 on:
   pull_request:
@@ -43,6 +44,8 @@ on:
       - scripts/quiet-console.sh
       - scripts/test-quiet-console.sh
       - stages/device-uefi-pc/rootfs/usr/lib/glassine-rc
+      - scripts/test-flatpak-update.sh
+      - stages/glassine-common/rootfs/etc/periodic/hourly/glassine-flatpak-update
       - scripts/pc-release-publish
       - scripts/test-pc-release-publish.sh
       - Dockerfile
@@ -80,6 +83,8 @@ on:
       - scripts/quiet-console.sh
       - scripts/test-quiet-console.sh
       - stages/device-uefi-pc/rootfs/usr/lib/glassine-rc
+      - scripts/test-flatpak-update.sh
+      - stages/glassine-common/rootfs/etc/periodic/hourly/glassine-flatpak-update
       - scripts/pc-release-publish
       - scripts/test-pc-release-publish.sh
       - Dockerfile
@@ -143,6 +148,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: sh scripts/test-quiet-console.sh
+  flatpak-update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh scripts/test-flatpak-update.sh
   pc-release-publish:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
