@@ -220,8 +220,8 @@ def record_lines(b):
 
 def with_console(cmdline):
     """The set's command line with the serial console and the full kernel log, and
-    without `quiet`: the board keeps the console quiet, and OpenRC follows the kernel's
-    `quiet` too, so its lines the test waits for would never reach the serial log."""
+    without `quiet`: the board keeps the console quiet. With console= the base's OpenRC
+    wrapper (glassine-rc) is verbose anyway; without `quiet` the kernel log is too."""
     return ' '.join(w for w in cmdline.split() if w != 'quiet') + ' console=ttyS0 loglevel=7'
 
 
