@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# glassine-kernel-features: the kernel feature table (conf/kernel-features,
+# docs/kernel-artifacts.md "Feature names").
+#   check TABLE            validate the table; prints features=<N>
+#   derive TABLE CONFIG    the manifest lines for a kernel built with the .config CONFIG:
+#                          provides=<names, in table order> and features=<N>
+# Exit 0 done, 1 the table or the config is bad, 2 usage. POSIX sh + awk (busybox's).
+set -u
+die() { echo "glassine-kernel-features: $*" >&2; exit 1; }
+[ $# -ge 2 ] || { echo "usage: glassine-kernel-features check TABLE | derive TABLE CONFIG" >&2; exit 2; }
+cmd=$1 table=$2
+[ -r "$table" ] || die "cannot read $table"
+case $cmd in
+check) [ $# = 2 ] || exit 2 ;;
+derive) [ $# = 3 ] || exit 2; [ -r "$3" ] || die "cannot read $3" ;;
+*) echo "usage: glassine-kernel-features check TABLE | derive TABLE CONFIG" >&2; exit 2 ;;
+esac
+awk -v mode="$cmd" -v cfgfile="${3:-}" '
+function bad(m) { print "glassine-kernel-features: " FILENAME ":" NR ": " m > "/dev/stderr"; failed = 1; exit 1 }
+BEGIN {
+    if (mode == "derive") {
+        while ((getline l < cfgfile) > 0)
+            if (l ~ /^CONFIG_[A-Za-z0-9_]+=/) { k = substr(l, 1, index(l, "=") - 1); cfg[k] = substr(l, index(l, "=") + 1) }
+    }
+}
+{ sub(/#.*/, ""); sub(/[ \t]+$/, "") }
+$0 == "" { next }
+!seen {
+    if ($0 !~ /^features=[1-9][0-9]*$/) bad("the first line must be features=<N>")
+    ver = substr($0, 10); seen = 1; next
+}
+{
+    if (NF < 2) bad("a feature needs a name and at least one OPTION=VALUE")
+    name = $1
+    if (name !~ /^[a-z0-9][a-z0-9-]*$/) bad("bad feature name " name)
+    if (name in names) bad("feature " name " twice")
+    names[name] = 1
+    ok = 1
+    for (i = 2; i <= NF; i++) {
+        if ($i !~ /^CONFIG_[A-Za-z0-9_]+=(y|m|y\|m)$/) bad(name ": bad condition " $i)
+        o = substr($i, 1, index($i, "=") - 1); v = substr($i, index($i, "=") + 1)
+        have = (o in cfg) ? cfg[o] : ""
+        if (!(("|" v "|") ~ ("\\|" have "\\|")) || have == "") ok = 0
+    }
+    if (ok) prov = prov (prov == "" ? "" : " ") name
+}
+END {
+    if (failed) exit 1
+    if (!seen) { print "glassine-kernel-features: " FILENAME ": no features= line" > "/dev/stderr"; exit 1 }
+    if (mode == "check") print "features=" ver
+    else { print "provides=" prov; print "features=" ver }
+}' "$table"

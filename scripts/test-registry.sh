@@ -81,11 +81,11 @@ print('ok   key: the same inputs, the same keys' if keys() == base else 'FAIL ke
 over('the kernel commit (the device tree follows it)', {'LINUX_SDM660': c, 'DTB_COMMIT': '${LINUX_SDM660}'}, [K, D, B])
 over('the kernel commit, the device-tree commit kept', {'LINUX_SDM660': c, 'DTB_COMMIT': args['DTB_COMMIT']}, [K, B])
 over('the device-tree commit', {'DTB_COMMIT': c}, [D, B])
-over('the boot commit (the kernels take the feature table from it)', {'BOOT_COMMIT': c}, [K, I, B])
+over('the boot commit', {'BOOT_COMMIT': c}, [I, B])
 over('the builder digest', {'KERNEL_BUILD_DIGEST': 'sha256:' + '2' * 64}, [K, D, B])
 over('the builder name', {'KERNEL_BUILD_IMAGE': 'registry.example/kernel-build'}, [K, B])
 over('the kernel repository', {'LINUX': 'https://example.org/linux'}, [K, B])
-over('the base image (boot-src is built on it)', {'ALPINE': 'alpine:3.99'}, [K, I, B])
+over('the base image', {'ALPINE': 'alpine:3.99'}, [I, B])
 over('the device', {'DEVICE': 'other-device'}, [D, B])
 over('the platform', {}, [I, B], arch='amd64')
 over('extra command-line words', {'CMDLINE_EXTRA': 'glassine.devmode=usb'}, [B])
@@ -99,6 +99,7 @@ edit('the boot stage\'s instructions', 'Dockerfile', sub('DEVICE=$DEVICE CMDLINE
 edit('the base\'s last stages', 'Dockerfile', sub('FROM validation AS base-export', 'FROM validation AS base-export\nRUN true'), [])
 edit('a comment in a kernel stage', 'Dockerfile', sub('# One device\'s tree, from DTB_COMMIT', '# Another comment\n# One device\'s tree, from DTB_COMMIT'), [])
 edit('the kernel stage files', 'stages/kernel-sdm660/build.config', append('CONFIG_X=y\n'), [K, B])
+edit('the feature table the kernels derive from', 'scripts/kernel-features/kernel-features', append('# x\n'), [K, I, B])
 edit('the kernel build script', 'scripts/kernel.sh', append('# x\n'), [K, D, B])
 edit('the fetch script', 'scripts/git-fetch.sh', append('# x\n'), [K, D, I, B])
 edit('the initramfs packages', 'stages/initramfs/packages', append('# x\n'), [I, B])
@@ -293,7 +294,7 @@ while read -r e key; do
 	*) echo "$e $key localhost:$PORT/glassineos/images-x@sha256:$(printf %064d 0)" ;;
 	esac
 done < "$O/keys2.list" > "$P2/plan"
-printf 'LINUX_SDM660 t\nBOOT_COMMIT t\n' > "$P2/trees"
+echo "LINUX_SDM660 t" > "$P2/trees"
 echo "kernel-export $K2 differs" > "$P2/reproduced"
 timeout 120 "$C/scripts/registry" publish "$TARGET" "$P2" > "$O/pubdiff.out" 2>&1 && prc=0 || prc=$?
 check "registry publish: a rebuild that differs: not published, exit 1" '[ $prc = 1 ] && grep -q "kernel-export: NOT published: no rebuild from scratch gave the same bytes" "$O/pubdiff.out"'
@@ -308,7 +309,7 @@ sed 's/^/     | /' "$O/pubok.out" | grep 'registry:' || true
 check "registry publish: a confirmed export: published"          '[ $prc = 0 ] && grep -q "kernel-export: published localhost:$PORT/glassineos/images-kernel@sha256:" "$O/pubok.out"'
 timeout 300 "$C/scripts/registry" publish "$TARGET" "$P2" > "$O/pubagain.out" 2>&1 && prc=0 || prc=$?
 check "registry publish: again: already published, not pushed"   '[ $prc = 0 ] && grep -q "kernel-export: already published" "$O/pubagain.out" && ! grep -q "docker buildx build" "$O/pubagain.out"'
-check "registry publish: its annotations name the inputs' trees" 'python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); import glassine_registry as r; a = r.lookup(\"kernel-export\", sys.argv[2]); sys.exit(0 if r.trees(a[\"annotations\"]) == {\"LINUX_SDM660\": \"t\", \"BOOT_COMMIT\": \"t\"} else 1)" "$P/scripts" "$K2"'
+check "registry publish: its annotations name the inputs' trees" 'python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); import glassine_registry as r; a = r.lookup(\"kernel-export\", sys.argv[2]); sys.exit(0 if r.trees(a[\"annotations\"]) == {\"LINUX_SDM660\": \"t\"} else 1)" "$P/scripts" "$K2"'
 
 # a kernel export with a release (modules/<release>/kernel.manifest): its first key is
 # also tagged release-<release>; a later key with the same tree is published and leaves
