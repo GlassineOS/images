@@ -1,6 +1,0 @@
-# The PC's RTC is a real, settable clock (unlike the Note Air's): read it at boot, write
-# the system time back at shutdown, so the time ntpd set survives a restart offline.
-clock="UTC"
-clock_hctosys="YES"
-clock_systohc="YES"
-clock_args=""
