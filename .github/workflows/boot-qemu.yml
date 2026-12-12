@@ -21,7 +21,8 @@
 # The channel (scripts/channel, scripts/channel-publish): the pc-release job seeds the build with the
 # channel's newest base as its parent (the delta of the new base is against exactly it), and the
 # channel-publish job, in the protected environment `channel`, signs and publishes the channel
-# file `channel-uefi-pc-stable` once the PC release was published.
+# files `channel/uefi-pc/stable/` on the `pages` branch (served by GitHub Pages) once the PC
+# release was published.
 # The x86_64 job (scripts/test-boot-qemu-x86_64.sh): the generic x86-64 UEFI PC's base,
 # Alpine's linux-stable and the initramfs built for x86-64, booted under UEFI firmware
 # (OVMF, the kernel's EFI stub) in qemu-system-x86_64 with KVM, through the same
@@ -269,6 +270,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      pages: write
     steps:
       - uses: actions/checkout@v7
       - run: sudo apt-get install -y -q minisign
@@ -276,7 +278,7 @@ jobs:
         with:
           name: channel-artifacts
           path: ${{ runner.temp }}/channel-artifacts
-      - name: publish (channel-uefi-pc-stable)
+      - name: publish (channel/uefi-pc/stable on the pages branch)
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL_MINISIGN_KEY: ${{ secrets.CHANNEL_MINISIGN_KEY }}

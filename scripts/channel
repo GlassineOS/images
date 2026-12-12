@@ -3,21 +3,23 @@
 """The channel of a target: the signed, published list of its bases a device updates
 from (GlassineOS/boot specs/014-base-updates; docs/artifacts.md, "Channels").
 
-  scripts/channel fetch  TARGET --artifacts DIR [--channel stable] [--keys DIR] [--repo R] [--download-base URL]
+  scripts/channel fetch  TARGET --artifacts DIR [--channel stable] [--keys DIR] [--repo R]
+                                [--download-base URL] [--pages-base URL]
   scripts/channel update TARGET --artifacts DIR --out DIR [--build ID] [--prev FILE]
                                 [--channel stable] [--keys DIR] [--repo R] [--download-base URL]
-                                [--now TIME] [--ages FILE] [--min-pubs 12] [--min-months 6]
+                                [--full-in auto|base|full] [--now TIME] [--ages FILE]
+                                [--min-pubs 12] [--min-months 6]
   scripts/channel verify FILE SIG [--keys DIR]
 
-fetch   the build job's seed: reads the published channel (checked against the public
-        keys), downloads its newest base (record, content manifest, full stream, delta)
+fetch   the build job's seed: reads the published channel (from the Pages URL, else from the
+        legacy channel release; checked against the public keys), downloads its newest base (record, content manifest, full stream, delta)
         into ARTIFACTS/TARGET/bases/ so scripts/materialize makes the next base against
         exactly that base. No channel yet: nothing is downloaded. Prints `parent=<id>`
         (empty without one) as its last line.
 update  the publisher: the next channel.json from the previous one (--prev, already
         verified) and a build in ARTIFACTS; writes into OUT: channel.json, upload.list
-        (`name<TAB>path` of the base release's assets) and plan (what to create and
-        delete). Exit 3: the build's base is the channel's newest already; nothing to do.
+        (`tag<TAB>name<TAB>path` of the assets of the base release and of the full release)
+        and plan (what to create and delete). Exit 3: the build's base is the channel's newest already; nothing to do.
 verify  exit 0 when SIG is a minisign signature of FILE by one of the keys in DIR.
 """
 import hashlib
@@ -28,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -47,7 +50,12 @@ def tag_base(target, base):
     return f'base-{target}-{base}'
 
 
+def tag_full(target, base):
+    return f'full-{target}-{base}'
+
+
 def tag_channel(target, channel):
+    """The legacy channel release (before the channel moved to Pages); read as a fallback."""
     return f'channel-{target}-{channel}'
 
 
@@ -140,6 +148,33 @@ def default_base(repo):
     return f'https://github.com/{repo}/releases/download'
 
 
+def default_pages(repo):
+    owner, _, name = repo.partition('/')
+    return f'https://{owner.lower()}.github.io/{name}'
+
+
+def channel_path(target, channel):
+    return f'channel/{target}/{channel}/channel.json'
+
+
+def read_channel(o):
+    """(url, channel.json bytes, signature bytes) of the published channel: the Pages URL, and
+    only when that has no channel yet (404) the channel release it replaced. None: no channel."""
+    for url in (f'{o["pages_base"]}/{channel_path(o["target"], o["channel"])}',
+                f'{o["download_base"]}/{tag_channel(o["target"], o["channel"])}/channel.json'):
+        # Pages' CDN keeps a file for 10 minutes; a query makes a build right after a
+        # publication see the new serial (the file itself is the same)
+        q = f'?t={int(time.time())}' if url.startswith('https://') and '.github.io/' in url else ''
+        raw = get(url + q)
+        if raw is None:
+            continue
+        sig = get(url + '.minisig' + q)
+        if sig is None:
+            raise Fail(f'{url}.minisig: no signature beside the channel')
+        return url, raw, sig
+    return None
+
+
 def get(url, dest=None, tries=3):
     """The bytes of a URL (to DEST when given: sha256 and size are returned), None on 404."""
     last = None
@@ -173,16 +208,13 @@ def get(url, dest=None, tries=3):
 def cmd_fetch(o):
     target, adir, keys = o['target'], o['artifacts'], o['keys']
     base = o['download_base']
-    url = f'{base}/{tag_channel(target, o["channel"])}/channel.json'
     with tempfile.TemporaryDirectory() as w:
-        raw = get(url)
-        if raw is None:
-            print(f'channel: no channel at {url}: the base gets no parent')
+        found = read_channel(o)
+        if found is None:
+            print(f'channel: no channel at {o["pages_base"]}/{channel_path(target, o["channel"])}: the base gets no parent')
             print('parent=')
             return 0
-        sig = get(url + '.minisig')
-        if sig is None:
-            raise Fail(f'{url}.minisig: no signature beside the channel')
+        url, raw, sig = found
         cj, cs = os.path.join(w, 'channel.json'), os.path.join(w, 'channel.json.minisig')
         open(cj, 'wb').write(raw)
         open(cs, 'wb').write(sig)
@@ -209,7 +241,12 @@ def cmd_fetch(o):
                 want[os.path.basename(head['delta']['url'])] = head['delta']
             side = {}
             for name, s in want.items():
-                if s['url'] != f'{base}/{tag_base(target, ident)}/{name}':
+                # a delta is an asset of the base release; the full stream is one of the base
+                # release (older bases) or of the base's own full release
+                ok = [f'{base}/{tag_base(target, ident)}/{name}']
+                if name == 'base.btrfs.zst':
+                    ok.append(f'{base}/{tag_full(target, ident)}/{name}')
+                if s['url'] not in ok:
                     raise Fail(f'{name}: the channel names another place, {s["url"]}')
             for name in ('record', 'tree.manifest'):
                 got = get(f'{base}/{tag_base(target, ident)}/{name}', os.path.join(stage, name))
@@ -319,8 +356,21 @@ def cmd_update(o):
     if rec.get('delta') and sums[rec['delta']] != rec.get('delta_sha256'):
         raise Fail('the delta is not the one its record names')
 
+    full_in = o['full_in']
+    if full_in == 'auto':
+        # the full stream of a base whose release is published with it already (a re-run after
+        # a failure, or a base published before full streams had their own release) stays there:
+        # a published release can't be changed
+        r = subprocess.run(['gh', 'release', 'view', tag_base(target, ident), '-R', o['repo'], '--json',
+                            'isDraft,assets', '--jq',
+                            '(.isDraft | not) and ([.assets[].name] | index("base.btrfs.zst") != null)'],
+                           capture_output=True, text=True)
+        full_in = 'base' if r.returncode == 0 and r.stdout.strip() == 'true' else 'full'
+    full_tag = tag_base(target, ident) if full_in == 'base' else tag_full(target, ident)
+
     def stream(name):
-        return {'url': f'{base}/{tag_base(target, ident)}/{name}',
+        t = full_tag if name == 'base.btrfs.zst' else tag_base(target, ident)
+        return {'url': f'{base}/{t}/{name}',
                 'size': os.path.getsize(files[name]), 'sha256': sums[name]}
     entry = {'base': ident, 'uuid': rec['received_uuid'], 'parent': rec.get('parent', '')}
     if rec.get('delta'):
@@ -331,13 +381,21 @@ def cmd_update(o):
     now_t = datetime.strptime(now, TIME).replace(tzinfo=timezone.utc)
     bases = [entry]
     plan = [f'create-release {tag_base(target, ident)}']
+    if full_in == 'full':
+        plan.append(f'create-full-release {full_tag}')
+    drop_full = []
     if prev:
         old = []
         for b in prev['bases']:
             b = dict(b)
             if 'full' in b:   # only the newest base keeps its full stream
+                # a full stream in a full release goes with that release (a published release's
+                # assets can't be deleted, but the whole release can); one in a base release
+                # (older bases) stays there, no longer named by the channel
+                t = b['full']['url'].rsplit('/', 2)[-2]
+                if t == tag_full(target, b['base']):
+                    drop_full.append(t)
                 del b['full']
-                plan.append(f'drop-full {tag_base(target, b["base"])} {"base.btrfs.zst"}')
             old.append(b)
         bases += old
     ages = None
@@ -352,8 +410,7 @@ def cmd_update(o):
     bases, dropped = trim(bases, now_t, o['min_pubs'], o['min_months'], old_enough)
     # a dropped entry's release goes whole: its deltas are not in the chain any more
     drop_tags = {tag_base(target, b['base']) for b in dropped}
-    plan = [p for p in plan if p.split()[0] != 'drop-full' or p.split()[1] not in drop_tags]
-    plan += [f'drop-release {t}' for t in sorted(drop_tags)]
+    plan += [f'drop-release {t}' for t in sorted(drop_tags | set(drop_full))]
     chan = {'format': 1, 'target': target, 'channel': o['channel'],
             'serial': (prev['serial'] + 1) if prev else 1, 'published': now, 'bases': bases}
     check_channel(chan, target, o['channel'])
@@ -362,7 +419,8 @@ def cmd_update(o):
         f.write(dump(chan))
     with open(os.path.join(o['out'], 'upload.list'), 'w') as f:
         for n in sorted(files):
-            f.write(f'{n}\t{files[n]}\n')
+            t = full_tag if n == 'base.btrfs.zst' else tag_base(target, ident)
+            f.write(f'{t}\t{n}\t{files[n]}\n')
     with open(os.path.join(o['out'], 'plan'), 'w') as f:
         f.write(''.join(p + '\n' for p in plan))
     print(f'channel: {target}/{o["channel"]} serial {chan["serial"]}: {ident} on top of '
@@ -375,10 +433,11 @@ def cmd_update(o):
 def parse(argv):
     o = {'artifacts': None, 'channel': 'stable', 'keys': os.path.normpath(KEYS),
          'repo': os.environ.get('GITHUB_REPOSITORY', 'GlassineOS/images'), 'download_base': None,
+         'pages_base': None, 'full_in': 'auto',
          'out': None, 'build': None, 'prev': None, 'now': None, 'ages': None,
          'min_pubs': 12, 'min_months': 6}
     opts = {'--artifacts': 'artifacts', '--channel': 'channel', '--keys': 'keys', '--repo': 'repo',
-            '--download-base': 'download_base', '--out': 'out', '--build': 'build', '--prev': 'prev',
+            '--download-base': 'download_base', '--pages-base': 'pages_base', '--full-in': 'full_in', '--out': 'out', '--build': 'build', '--prev': 'prev',
             '--now': 'now', '--ages': 'ages', '--min-pubs': 'min_pubs', '--min-months': 'min_months'}
     pos = []
     i = 0
@@ -398,6 +457,10 @@ def parse(argv):
     o['pos'] = pos
     if not o['download_base']:
         o['download_base'] = default_base(o['repo'])
+    if not o['pages_base']:
+        o['pages_base'] = default_pages(o['repo'])
+    if o['full_in'] not in ('auto', 'base', 'full'):
+        raise Fail('--full-in auto|base|full')
     return o
 
 
