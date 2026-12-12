@@ -251,5 +251,31 @@ check "fetch: no channel yet: no parent, no failure" "[ $rc = 0 ] && [ \"\$(tail
 rc=0; python3 -I "$P/scripts/channel" fetch t2 --artifacts "$T/seed3" --keys "$T/keys" --download-base "file://$T/nowhere" --pages-base "file://$T/nowhere" > "$T/fout" 2>&1 || rc=$?
 check "fetch: another target has its own channel" "[ $rc = 0 ] && [ \"\$(tail -n 1 $T/fout)\" = parent= ]"
 
+# two targets publish to the one pages branch: a publication that finds the branch moved since its
+# clone (the other target's, in between) goes on top of it and keeps both
+REALGIT=$(command -v git)
+cat > "$T/bin/git" <<GIT
+#!/bin/sh
+# stand-in git: the first push of a run with RACE set is preceded by another publication
+case " \$* " in
+*" push "*)
+	if [ -n "\${RACE:-}" ] && [ ! -e "\$RACE" ]; then
+		: > "\$RACE"
+		rm -rf "$T/other"
+		$REALGIT clone -q -b pages "$T/remote.git" "$T/other"
+		mkdir -p "$T/other/channel/t2/stable"; echo other-target > "$T/other/channel/t2/stable/channel.json"
+		$REALGIT -C "$T/other" add -A
+		$REALGIT -C "$T/other" -c user.name=x -c user.email=x@x commit -q -m "another target"
+		$REALGIT -C "$T/other" push -q origin HEAD:pages
+	fi ;;
+esac
+exec $REALGIT "\$@"
+GIT
+chmod +x "$T/bin/git"
+art E D 20261205-000000
+RACE=$T/race CHANNEL_NOW=2026-12-05T10:00:00Z pub
+check "a push that lost a race to another target's publication: put on top of it, both are on the branch" "grep -q 'the pages branch moved' $T/out && [ \"\$(jq_ 'c[\"serial\"], c[\"bases\"][0][\"base\"]')\" = '5 E' ] && [ \"\$(cat $T/view/channel/t2/stable/channel.json)\" = other-target ] && [ \$(git --git-dir=$T/remote.git rev-list --count pages) -ge 3 ]"
+check "the signature of the rebased publication still verifies" "python3 -I $P/scripts/channel verify $CJ $CJ.minisig --keys $T/keys"
+
 echo "$fails failed"
 [ "$fails" = 0 ]

@@ -188,9 +188,20 @@ mkdir -p "$PG/$CPATH"
 cp "$W/out/channel.json" "$W/out/channel.json.minisig" "$PG/$CPATH/"
 git -C "$PG" add -A
 SERIAL=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["serial"])' "$W/out/channel.json")
-git -C "$PG" -c user.name="github-actions[bot]" -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
-	commit -q -m "Channel $TARGET $CHANNEL, serial $SERIAL: base ${BTAG#base-"$TARGET"-}" || die "nothing to commit?"
-git -C "$PG" push -q origin HEAD:pages || die "cannot push the channel to the pages branch"
+GITID='-c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com'
+# shellcheck disable=SC2086  # GITID: options
+git -C "$PG" $GITID commit -q -m "Channel $TARGET $CHANNEL, serial $SERIAL: base ${BTAG#base-"$TARGET"-}" || die "nothing to commit?"
+# The branch holds every target's channel: another target's publication may have moved it since the
+# clone. Each publication writes only its own channel/<target>/<channel>/ files, so ours goes on top
+# of whatever is there (a rebase never conflicts) and the push is tried again.
+tries=0
+until git -C "$PG" push -q origin HEAD:pages 2>"$W/push.err"; do
+	tries=$((tries + 1))
+	[ "$tries" -lt 5 ] || { cat "$W/push.err" >&2; die "cannot push the channel to the pages branch"; }
+	echo "channel-publish: the pages branch moved (another publication?); putting this one on top of it (try $tries)"
+	# shellcheck disable=SC2086
+	git -C "$PG" $GITID pull -q --rebase origin pages >/dev/null 2>"$W/push.err" || { cat "$W/push.err" >&2; die "cannot rebase the channel onto the pages branch"; }
+done
 echo "channel-publish: committed $CPATH, serial $SERIAL, to the pages branch"
 
 # 3. what the public sees (Pages builds after the push)

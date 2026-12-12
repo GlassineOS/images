@@ -466,8 +466,8 @@ reads it, `scripts/channel-publish` publishes it, `scripts/test-channel-publish.
 | key | minisign, no password; the private half is the secret `CHANNEL_MINISIGN_KEY` of the protected environment `channel` (a reviewer approves each run; only `main` may use it). Public halves: `stages/glassine-common/rootfs/usr/share/glassine/keys/channel/<keyid>.pub`, in every base at `/usr/share/glassine/keys/channel/` (several allowed: a new key is added one release before the old one stops signing). The current key id is `890132DB5D1D5B83` |
 | target file | every base has `/usr/share/glassine/target`, one line, the `DEVICE` it was built for (`uefi-pc`, `onyx-noteair`): the device reads its channel's name from it |
 
-**Publication** (boot-qemu on `main`, after the PC release was tested and published; for
-`uefi-pc`; another target adds its own gate and the same two scripts):
+**Publication** (boot-qemu on `main`; the same two scripts for every target, each target its
+own gate: `uefi-pc` after its PC release was tested and published, `onyx-noteair` as below):
 
 1. The `pc-release` job runs `scripts/channel fetch`: it reads the published channel (the Pages
    URL), checks its signature with the committed keys, and downloads the newest base (full
@@ -492,48 +492,23 @@ reads it, `scripts/channel-publish` publishes it, `scripts/test-channel-publish.
    whose full stream is in its base release already names it there; one with other sizes stops
    the job.
 
-**Retention.** Only the newest three published `uefi-pc-*` releases are kept; older
-  ones are deleted with their tags. A URL holds for as long as its release is among the
-  three: readers find the current ones by listing the repository's releases and taking
-  the newest whose tag starts with `uefi-pc-`.
-
-The Note Air's release folders are not published as GitHub Releases.
-
-## Channels
-
-What a device updates its system from (GlassineOS/boot `specs/014-base-updates`, FR-001 to
-FR-006, which owns the file's format). A **channel** is the signed list of one target's bases,
-newest first, one per target and channel name (`stable` for now). `scripts/channel` makes and
-reads it, `scripts/channel-publish` publishes it, `scripts/test-channel-publish.sh` tests both.
-
-| | |
-|---|---|
-| channel files | `channel/<target>/<channel>/channel.json` and `channel.json.minisig` (minisign, detached) on the `pages` branch, served by GitHub Pages. The URL `https://glassineos.github.io/images/channel/<target>/<channel>/channel.json` (`channel/uefi-pc/stable`) never changes. Not GitHub Releases: the organisation enforces immutable releases, so a release's assets can't be replaced. Only the `channel-publish` job writes the branch, one commit per publication. (The first channel of `uefi-pc` was a release `channel-uefi-pc-stable`; while the Pages file does not exist yet, the tools read that one and continue its serial) |
-| `channel.json` | `format` 1, `target`, `channel`, `serial`, `published` (UTC), `bases`: newest first, each `base`, `uuid` (the received UUID: the base record's `received_uuid`), `parent` (base id or empty), `delta` and `full` (`url`, `size`, `sha256`; either may be absent). No `kernel` yet |
-| base release | `base-<target>-<base-id>`, made by the publisher, assets: `base.from-<parent>.btrfs.zst` (when it has a parent), `record`, `tree.manifest` (the base's files from the artifacts folder). The channel's delta URLs are these assets. Not deleted by the PC release's keep-3 rule (a different tag prefix). Bases published before full streams had their own release also hold `base.btrfs.zst` there; it stays |
-| full release | `full-<target>-<base-id>`, asset `base.btrfs.zst`, made by the publisher for the newest base; the channel's `full` URL of the newest base. Deleted whole (with its tag) when a newer base takes over: a published release's assets can't be deleted, the release can |
-| key | minisign, no password; the private half is the secret `CHANNEL_MINISIGN_KEY` of the protected environment `channel` (a reviewer approves each run; only `main` may use it). Public halves: `stages/glassine-common/rootfs/usr/share/glassine/keys/channel/<keyid>.pub`, in every base at `/usr/share/glassine/keys/channel/` (several allowed: a new key is added one release before the old one stops signing). The current key id is `890132DB5D1D5B83` |
-| target file | every base has `/usr/share/glassine/target`, one line, the `DEVICE` it was built for (`uefi-pc`, `onyx-noteair`): the device reads its channel's name from it |
-
-**Publication** (boot-qemu on `main`, after the PC release was tested and published; for
-`uefi-pc`; another target adds its own gate and the same two scripts):
-
-1. The `pc-release` job runs `scripts/channel fetch`: it reads the published channel, checks
-   its signature with the committed keys, and downloads the newest base (full stream,
-   record, content manifest, its delta) into the artifacts folder. That base is the new
-   build's parent (`scripts/pc-release --parent`), so the delta is made against exactly the
-   base devices run (FR-005), never against a rebuild. No channel yet: no parent.
-2. After the QEMU tests, the job runs `scripts/channel-publish --dry-run` with a throwaway
-   key (every run, pull requests too): the delta, the format, the signature.
-3. On `main`, the `channel-publish` job (environment `channel`) runs `scripts/channel-publish`:
-   reads the live channel (signature checked), refuses a base whose delta is not against its
-   newest base, does nothing when the base is the newest already, makes the `serial`
-   the live one + 1, signs, verifies the signature with the committed keys (a secret that
-   doesn't match them stops the job), creates the base release and checks that every file the
-   channel names is an asset of that size, then replaces `channel.json` and
-   `channel.json.minisig`, and only then deletes what the new channel no longer names.
-   Replacing the two assets is not atomic: a device may briefly see a new `channel.json`
-   with the old signature; its check fails and is retried.
+**The Note Air** (`onyx-noteair`, channel `channel/onyx-noteair/stable/`) goes through the same
+steps with its own jobs, `noteair-base` and `noteair-channel-publish`, in the same workflow
+run. `noteair-base` seeds the build with the channel's newest Note Air base (`scripts/channel
+fetch onyx-noteair`), builds with `scripts/build onyx-noteair --parent` (the base's validation
+stage, with the device facts of `stages/device-onyx-noteair/expect`, and the kernel-side checks
+run as for any build; the kernel, device tree, initramfs and boot image are pulled from the
+registry, and a build that would have to compile the kernel stops: on a pull request with a
+warning, on `main` as a failure), and makes the dry run. `noteair-channel-publish` runs only after
+`boot-qemu` (the shared stages and the deployment lifecycle in QEMU), `first-start` (the
+Note Air's device facts and board, first start to accepted deployment) and `noteair-base` passed in
+the same run, in the environment `channel`. What no job tests is the Note Air itself: its
+kernel, panel and radios do not run in QEMU, so the person who approves the publication is the
+device gate (try the base on the device first: `glassine-deploy receive`, `stage`, restart).
+A base whose features the device's accepted kernel does not provide is received by the device but
+not staged until a kernel that covers it was accepted (GlassineOS/boot spec 014, scenario 9);
+the channel carries no kernel sets yet. Both targets write the one `pages` branch: a push that
+lost a race to the other target's publication is put on top of it and tried again.
 
 **Retention.** Only the newest base names a full stream in the channel; at the next publication
 its full release is deleted whole (a full stream of an older layout, in a base release, can't be
