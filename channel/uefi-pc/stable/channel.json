@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "target": "uefi-pc",
+  "channel": "stable",
+  "serial": 2,
+  "published": "2026-12-12T11:51:23Z",
+  "bases": [
+    {
+      "base": "20261212-aa03f2064419a643",
+      "uuid": "c304fb8f-5367-3f44-a3a8-9d3cec7f9a32",
+      "parent": "20261211-7a42808936749828",
+      "delta": {
+        "url": "https://github.com/GlassineOS/images/releases/download/base-uefi-pc-20261212-aa03f2064419a643/base.from-20261211-7a42808936749828.btrfs.zst",
+        "size": 804111,
+        "sha256": "a92659bfe05b2e6595242827a2b2b11ae3727bbbdbf821af871f2fb4d97c24fd"
+      },
+      "full": {
+        "url": "https://github.com/GlassineOS/images/releases/download/base-uefi-pc-20261212-aa03f2064419a643/base.btrfs.zst",
+        "size": 217907477,
+        "sha256": "4cfba490fb794dbff0e59fd96e7aeb40b6e520f332525f5a28e76656ffc5f4a5"
+      }
+    },
+    {
+      "base": "20261211-7a42808936749828",
+      "uuid": "ecf3aa2d-de45-f74f-8c33-97e41d29c47e",
+      "parent": ""
+    }
+  ]
+}
