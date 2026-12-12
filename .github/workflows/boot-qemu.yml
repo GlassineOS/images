@@ -23,6 +23,15 @@
 # channel-publish job, in the protected environment `channel`, signs and publishes the channel
 # files `channel/uefi-pc/stable/` on the `pages` branch (served by GitHub Pages) once the PC
 # release was published.
+# The Note Air's channel (onyx-noteair): the noteair-base job builds the Note Air's base with
+# scripts/build (its validation stage included; the kernel side is pulled from the registry, never
+# built here), against the channel's newest Note Air base as its parent, and makes the same dry run
+# of the channel. The noteair-channel-publish job, in the same protected environment `channel`,
+# publishes `channel/onyx-noteair/stable/` only when the QEMU boot test (boot-qemu: the shared stages
+# and the deployment lifecycle) and the first-start test (first-start: the Note Air's own device facts
+# and board) passed in the same run and the base's own build and validation passed. What no job
+# here can test is the Note Air itself (its kernel, panel and radios): that is the approver's
+# check on the device (docs/artifacts.md, "Channels").
 # The x86_64 job (scripts/test-boot-qemu-x86_64.sh): the generic x86-64 UEFI PC's base,
 # Alpine's linux-stable and the initramfs built for x86-64, booted under UEFI firmware
 # (OVMF, the kernel's EFI stub) in qemu-system-x86_64 with KVM, through the same
@@ -283,3 +292,126 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHANNEL_MINISIGN_KEY: ${{ secrets.CHANNEL_MINISIGN_KEY }}
         run: sh scripts/channel-publish "$RUNNER_TEMP/channel-artifacts" uefi-pc
+  # The Note Air's base, built the way the device receives it, and the channel as it would be
+  # published (dry run, throwaway key). scripts/build runs the base's validation stage (the device
+  # facts of stages/device-onyx-noteair/expect, the target marker, the channel key, the device-file
+  # check) and the kernel-side checks (one release, one tree; the base's needs covered by the
+  # kernel's provides). The kernel, device tree, initramfs and boot image are pulled from the
+  # registry: a build that would have to compile the kernel here fails instead (the kernel
+  # workflow publishes them first).
+  noteair-base:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    outputs:
+      publish: ${{ steps.chan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      # materialization mounts btrfs on loop devices
+      - run: sudo modprobe btrfs
+      - name: the channel's newest Note Air base, the parent of the new one
+        id: parent
+        run: |
+          set -o pipefail
+          sudo apt-get install -y -q minisign
+          python3 -I scripts/channel fetch onyx-noteair --artifacts "$RUNNER_TEMP/artifacts" | tee "$RUNNER_TEMP/fetch.log"
+          echo "parent=$(sed -n 's/^parent=//p' "$RUNNER_TEMP/fetch.log")" >> "$GITHUB_OUTPUT"
+      # A kernel-side export that isn't published under its key yet (a pull request that changes
+      # the kernel's inputs: kernel.yml publishes after the merge) can't be built here, a kernel
+      # compile being far beyond this job: on a pull request the job says so and stops (nothing
+      # is tested, nothing can be published from a pull request); on main it fails, and a re-run
+      # after kernel.yml published passes.
+      - name: the Note Air's base is built (the kernel side pulled from the registry)
+        id: build
+        env:
+          PARENT: ${{ steps.parent.outputs.parent }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          if [ -n "$PARENT" ]; then set -- --parent "$PARENT"; else set -- --no-parent; fi
+          scripts/build onyx-noteair --artifacts "$RUNNER_TEMP/artifacts" "$@" --preflight-only | tee "$RUNNER_TEMP/preflight.log"
+          if grep -q '^preflight: .*: build here' "$RUNNER_TEMP/preflight.log"; then
+            if [ "$EVENT" = pull_request ]; then
+              echo "::warning::the Note Air's base was NOT built: an export of its kernel side is not published under its key yet (kernel.yml publishes it after the merge); this job tests nothing on this pull request"
+              echo "built=no" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::an export of the Note Air's kernel side is not published under its key: kernel.yml has to publish it first (a kernel is not compiled here); re-run this job afterwards"
+            exit 1
+          fi
+          scripts/build onyx-noteair --artifacts "$RUNNER_TEMP/artifacts" "$@"
+          echo "built=yes" >> "$GITHUB_OUTPUT"
+      - name: the channel with this base (dry run, throwaway key)
+        id: chan
+        if: steps.build.outputs.built == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          mkdir "$RUNNER_TEMP/dry-keys"
+          minisign -G -W -f -p "$RUNNER_TEMP/dry-keys/dry.pub" -s "$RUNNER_TEMP/dry.key" > /dev/null
+          sh scripts/channel-publish "$RUNNER_TEMP/artifacts" onyx-noteair --dry-run \
+            --key-file "$RUNNER_TEMP/dry.key" --verify-new-with "$RUNNER_TEMP/dry-keys" | tee "$RUNNER_TEMP/dry.log"
+          if grep -q '^channel-publish: nothing to publish' "$RUNNER_TEMP/dry.log"; then
+            echo "publish=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=yes" >> "$GITHUB_OUTPUT"
+          fi
+          rm -f "$RUNNER_TEMP/dry.key"
+      - name: the new base's streams, for the channel job (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chan.outputs.publish == 'yes'
+        run: |
+          a=$RUNNER_TEMP/artifacts/onyx-noteair
+          bid=$(ls "$a/builds" | grep -v '^\.' | sort | tail -n 1)
+          base=$(sed -n 's/^base=//p' "$a/builds/$bid/manifest" | head -n 1)
+          mkdir -p "$RUNNER_TEMP/channel-artifacts/onyx-noteair/bases" "$RUNNER_TEMP/channel-artifacts/onyx-noteair/builds"
+          cp -a "$a/bases/$base" "$RUNNER_TEMP/channel-artifacts/onyx-noteair/bases/"
+          cp -a "$a/builds/$bid" "$RUNNER_TEMP/channel-artifacts/onyx-noteair/builds/"
+          ls -lR "$RUNNER_TEMP/channel-artifacts"
+      - name: the new base's streams, uploaded (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chan.outputs.publish == 'yes'
+        uses: actions/upload-artifact@v7
+        with:
+          name: channel-artifacts-onyx-noteair
+          path: ${{ runner.temp }}/channel-artifacts
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+      - name: logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: noteair-base-logs
+          path: ${{ runner.temp }}/artifacts/.logs
+          if-no-files-found: ignore
+  # The Note Air's tested base added to its channel (scripts/channel-publish, as channel-publish
+  # above): signed with the channel key of the protected environment `channel` (a reviewer
+  # approves each run; only main may use it). Gated on the QEMU boot test, the first-start test and
+  # the Note Air's own build and validation of this same run. The reviewer is the Note Air's real
+  # gate: nothing here boots the Note Air's kernel, panel or radios. Its own concurrency group: the
+  # two targets' publications don't replace each other while waiting for approval (they write
+  # different files of the pages branch; the script retries a push that lost a race).
+  noteair-channel-publish:
+    needs: [boot-qemu, first-start, noteair-base]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.noteair-base.outputs.publish == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: channel
+    concurrency:
+      group: channel-publish-onyx-noteair
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get install -y -q minisign
+      - uses: actions/download-artifact@v8
+        with:
+          name: channel-artifacts-onyx-noteair
+          path: ${{ runner.temp }}/channel-artifacts
+      - name: publish (channel/onyx-noteair/stable on the pages branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL_MINISIGN_KEY: ${{ secrets.CHANNEL_MINISIGN_KEY }}
+        run: sh scripts/channel-publish "$RUNNER_TEMP/channel-artifacts" onyx-noteair
