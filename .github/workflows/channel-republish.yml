@@ -1,0 +1,46 @@
+# Publishes the base of an earlier boot-qemu run (its `channel-artifacts` artifact, kept 2
+# days) into its channel with the scripts of main: for a run whose channel-publish job
+# failed after the base was tested and built (the base is not built again; a re-run of that
+# job would use the old scripts). Same protected environment, key and publisher as the job
+# in boot-qemu.yml; scripts/channel-publish is idempotent, so a base whose releases exist
+# already is fine, and a base that is not on top of the channel is refused (FR-005).
+name: channel-republish
+on:
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: The boot-qemu run whose channel-artifacts are published
+        required: true
+      target:
+        description: The channel's target
+        default: uefi-pc
+permissions:
+  contents: read
+jobs:
+  republish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: channel
+    concurrency:
+      group: channel-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pages: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get install -y -q minisign
+      - uses: actions/download-artifact@v8
+        with:
+          name: channel-artifacts
+          run-id: ${{ inputs.run-id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/channel-artifacts
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL_MINISIGN_KEY: ${{ secrets.CHANNEL_MINISIGN_KEY }}
+          TARGET: ${{ inputs.target }}
+        run: sh scripts/channel-publish "$RUNNER_TEMP/channel-artifacts" "$TARGET"
