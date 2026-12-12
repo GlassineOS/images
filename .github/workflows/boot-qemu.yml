@@ -119,6 +119,8 @@ jobs:
       - name: the channel's newest base, the parent of the new one
         id: parent
         run: |
+          set -o pipefail
+          sudo apt-get install -y -q minisign
           python3 -I scripts/channel fetch uefi-pc --artifacts "$RUNNER_TEMP/artifacts" | tee "$RUNNER_TEMP/fetch.log"
           echo "parent=$(sed -n 's/^parent=//p' "$RUNNER_TEMP/fetch.log")" >> "$GITHUB_OUTPUT"
       - name: the PC's release folder
@@ -161,7 +163,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get install -y -q minisign
+          set -o pipefail
           mkdir "$RUNNER_TEMP/dry-keys"
           minisign -G -W -f -p "$RUNNER_TEMP/dry-keys/dry.pub" -s "$RUNNER_TEMP/dry.key" > /dev/null
           sh scripts/channel-publish "$RUNNER_TEMP/artifacts" uefi-pc --dry-run \
