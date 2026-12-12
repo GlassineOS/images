@@ -156,7 +156,9 @@ def live_layer(a, w, base_id, pool_img):
         run('mount', '-t', 'proc', 'proc', merged / 'proc')
         run('mount', '--bind', '/dev', merged / 'dev')
         shutil.copyfile('/etc/resolv.conf', merged / 'etc' / 'resolv.conf')
-        before = set(run('chroot', merged, 'apk', 'info', '-v').split())
+        def versions():
+            return dict(re.match(r'(.+)-([0-9][^-]*-r[0-9]+)$', x).groups() for x in run('chroot', merged, 'apk', 'info', '-v').split())
+        before = versions()
         lock = [x.strip() for x in a.live_lock.read_text().splitlines() if x.strip() and not x.startswith('#')]
         # the window, and the desktop session's newest shell until the base carries the one with
         # the live session's switch (shell spec 017)
@@ -172,13 +174,21 @@ def live_layer(a, w, base_id, pool_img):
             if a.extra_repo:
                 subprocess.run(['umount', str(merged / 'extra')], capture_output=True)
                 shutil.rmtree(merged / 'extra', ignore_errors=True)
-        after = run('chroot', merged, 'apk', 'info', '-v').split()
-        added = sorted(x for x in after if x not in before)
-        say(f'live layer: {len(added)} package(s) added to the base')
+        after = versions()
+        added = sorted(n for n in after if n not in before)
+        changed = sorted(n for n in after if n in before and after[n] != before[n])
+        say(f'live layer: {len(added)} package(s) added to the base, {len(changed)} changed')
         if not lock:
-            for x in added:
-                m = re.match(r'(.+)-([0-9][^-]*-r[0-9]+)$', x)
-                say(f'live-lock {m.group(1)}={m.group(2)}')
+            for n in added + changed:
+                say(f'live-lock {n}={after[n]}')
+        else:
+            # apk add --upgrade also upgrades the base's packages that the named ones depend on
+            # (a newer library published since the lock was made); that would put an unlocked
+            # version in the layer, so the lock must name every package it changes
+            locked = {x.split('=')[0] for x in lock}
+            loose = [f'{n}={after[n]} (base {before[n]})' for n in changed if n not in locked]
+            if loose:
+                die('the live layer changed packages the lock does not name (add them to the live lock, at the base\'s version to keep them): ' + ', '.join(loose))
         (merged / 'etc' / 'resolv.conf').unlink()
     finally:
         for m in ('dev', 'proc'):
@@ -282,7 +292,11 @@ def build(a, rel, doc, raw, arts, base_id, krel, w):
     shutil.copyfile(a.description, w / 'data' / 'installer' / 'uefi-pc.toml')
     (w / 'data' / 'installer' / 'COMMIT').write_text(a.commit + '\n')
     shutil.copytree(a.site, w / 'data' / 'installer' / 'site')
-    shutil.copytree(layer, w / 'data' / 'live' / 'layer', symlinks=True)
+    # cp -a, not copytree: the layer is an overlay upper, so a file the live packages replaced
+    # (a library's old version) is a whiteout (character device 0/0) and a directory may carry
+    # the opaque attribute; both must reach the drive as they are
+    (w / 'data' / 'live').mkdir()
+    run('cp', '-a', layer, w / 'data' / 'live' / 'layer')
     shutil.rmtree(layer)
     (w / 'data' / 'records').mkdir()
     for p in dr.rglob('*'):
