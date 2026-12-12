@@ -149,6 +149,7 @@ kmod-libs=34.2-r1
 kmod=34.2-r1
 lame-libs=3.100-r5
 lcms2=2.19-r0
+less=702-r0
 libapk=3.0.12-r0
 libarchive=3.8.11-r0
 libassuan=3.0.2-r0
