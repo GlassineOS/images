@@ -10,3 +10,6 @@ glassine-loader-onyx-noteair
 mesa-flatpak-glassine
 # the planner (GlassineOS/planner): ink-first, the first app this device ships with
 glassine-planner
+# the kernel tool (GlassineOS/boot): kernel updates, the verdict at boot and the rollback
+# on the device's boot partition
+glassine-bootimg
