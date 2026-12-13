@@ -12,5 +12,5 @@
   {"ready": "confirm"},
   {"tick": "#erase-ack", "optional": true},
   {"click": "#install"},
-  {"until": "['backup','install','verify'].includes(document.documentElement.dataset.ready)", "timeout": 60000}
+  {"until": "['backup','install','verify'].includes(document.documentElement.dataset.ready)", "timeout": 600000}
 ]
