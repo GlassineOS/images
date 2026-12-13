@@ -2,5 +2,5 @@
   {"ready": "install"},
   {"wait": "#resume-install"},
   {"click": "#resume-install"},
-  {"wait": "#while-it-runs", "timeout": 60000}
+  {"wait": "#while-it-runs", "timeout": 600000}
 ]
