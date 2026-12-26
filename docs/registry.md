@@ -40,6 +40,15 @@ refresh that moves `linux-stable` changes the key, and then every locked version
 newest Alpine offers. A target's `kernel=` sets the `KERNEL` build argument of its
 builds and keys.
 
+A 32-bit ARM target (`targets/tolino-vision3hd`, `arch=armv7`) has the same four exports
+under the same names. Where the steps differ from arm64's, the export is built by the
+stage `<export>-armv7` (`dtb-export-armv7`, `initramfs-export-armv7`,
+`boot-export-armv7`; its kernel is the stage `kernel-imx6sl`), so each architecture's keys
+hold only its own stages, and `lock.armv7` is in no other architecture's key. Its kernel
+export holds a `zImage` where arm64's holds `Image.gz` (`kernel.manifest` says
+`image=zImage`). CI doesn't publish its exports yet (`.github/workflows/kernel.yml`
+builds the targets it names).
+
 - **The image.** One OCI image manifest (no index, no provenance or SBOM) for the
   target's platform (`linux/<arch>`), with one layer: the export's files at the root,
   exactly as the export stage wrote them (paths, types, modes, contents; every time is
@@ -166,7 +175,8 @@ the pulled ones too, and compares them with what is published.
 
 What the key does not hold, and what keeps it honest anyway:
 - `ALPINE` is a tag, not a digest. The initramfs's packages are pinned by
-  `stages/alpine/lock` and `stages/initramfs/lock` (`lock.x86_64` on x86-64): a moved
+  `stages/alpine/lock` and `stages/initramfs/lock` (`lock.x86_64` on x86-64, `lock.armv7`
+  on 32-bit ARM): a moved
   tag either installs the same
   packages or fails the lock check.
 - Packages are named by version in the locks, not by checksum: the repository serving

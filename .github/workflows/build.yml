@@ -49,6 +49,31 @@ jobs:
             fi
             first=0
           done
+  # 32-bit ARM (lock.armv7), on the arm64 runner in a 32-bit container: the Reader's
+  # devices (FR-016). No emulator of a device: only the tree is checked
+  build-armv7:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      # the runner's processor may not run 32-bit ARM code itself
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build and export each armv7 device's tree
+        run: |
+          devices=$(cd stages && for d in device-*; do [ ! -f "$d/lock.armv7" ] || echo "${d#device-}"; done)
+          [ -n "$devices" ] || { echo "::error::no device stage has a lock.armv7"; exit 1; }
+          for d in $devices; do
+            echo "::group::$d"
+            docker buildx build --progress=plain --platform linux/arm/v7 --build-arg DEVICE="$d" \
+              --cache-from "type=gha,scope=armv7-$d" --cache-to "type=gha,mode=max,scope=armv7-$d" \
+              -o "type=tar,dest=/tmp/$d.tar" . 2>&1 | tee "/tmp/$d.log"
+            [ "${PIPESTATUS[0]}" = 0 ] || exit 1
+            if tar -tf "/tmp/$d.tar" | grep -qx 'etc/resolv.conf'; then
+              echo "::error::$d: /etc/resolv.conf from the build is in the tree"; exit 1
+            fi
+            echo "$d: $(tar -tf "/tmp/$d.tar" | wc -l) entries, $(du -h "/tmp/$d.tar" | cut -f1)"
+            echo "::endgroup::"
+          done
   build-x86_64:
     runs-on: ubuntu-24.04
     steps:

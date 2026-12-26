@@ -7,27 +7,38 @@ decision is record 0013 in [GlassineOS/docs](https://github.com/GlassineOS/docs)
 **Status:** the root file system's stage chain builds, and so do the kernel, device tree,
 initramfs and boot image artifacts. It doesn't make a base yet (a Btrfs subvolume and
 its send stream). Most of GlassineOS's own software isn't packaged yet either, so the tree isn't a usable system.
+The Reader (the Tolino Vision 3 HD, [specs/006](specs/006-reader-image/spec.md)) builds its
+tree, kernel, device tree, initramfs and boot image, none of them tried as built on the
+device yet. It has no reading app and no e-ink daemon (neither is packaged for 32-bit
+ARM), nothing starts its session, and it can't take kernel updates.
 
 ## Stages
 
 ```
 alpine → glassine-common → desktop → eink → device-<name> → finish → validation → base-export
 alpine → glassine-common → desktop → device-uefi-pc → finish → validation → base-export   (x86-64)
+alpine → glassine-base → reader → device-tolino-vision3hd → finish → validation → base-export   (armv7)
 ```
 
-Two architectures: the Note Air's chain (and `device-example`) is arm64's, the generic
-x86-64 UEFI PC's (`device-uefi-pc`) x86-64's. The same Dockerfile builds both; the
-architecture is `--platform` (`linux/arm64`, `linux/amd64`), and a stage built for both
-keeps a lock for each (below).
+Three architectures: the Note Air's chain (and `device-example`) is arm64's, the generic
+x86-64 UEFI PC's (`device-uefi-pc`) x86-64's and the Reader's (`device-tolino-vision3hd`)
+32-bit ARM's (`armv7`). The same Dockerfile builds them; the architecture is `--platform`
+(`linux/arm64`, `linux/amd64`, `linux/arm/v7`), and a stage built for several keeps a
+lock for each (below). Where 32-bit ARM needs other steps to make an export, the stage is
+`<export>-armv7` (the kernel's is `kernel-imx6sl`), so that a change there moves no other
+architecture's registry key.
 
 | Stage | Holds |
 |---|---|
 | `alpine` | Alpine 3.24 and its repositories, plus ours (`glassine-keys`) |
-| `glassine-common` | what every GlassineOS system needs, whatever its display or device; also its system settings: `/etc/fstab` for a deployment's read-only root, and OpenRC starting and stopping services in parallel (`rc_parallel="YES"` in `/etc/rc.conf`; a service whose stop writes a partition must `need localmount`) |
+| `glassine-base` | what every GlassineOS system needs, desktop or Reader: the system, deployments, updates and the network, with its system settings (`scripts/system-config.sh`): `/etc/fstab` for a deployment's read-only root, and OpenRC starting and stopping services in parallel (`rc_parallel="YES"` in `/etc/rc.conf`; a service whose stop writes a partition must `need localmount`) |
+| `glassine-common` | what every desktop system needs: `glassine-base`'s packages and files and the desktop's own (sound, Bluetooth, graphics, Flatpak, fonts and icons), installed in one transaction (`scripts/common-stage.sh`). It doesn't build on `glassine-base`: installing in two steps would give the same packages other account numbers than the systems in use have |
+| `reader` | a 32-bit e-reader, on `glassine-base`: the compositor (`sway-glassine`), `seatd`, a terminal (`foot`, the only app yet) and fonts; no Flatpak, no X server, no portals, no sound |
 | `desktop` | the desktop on any display, whatever its panel or device ([specs/005](specs/005-desktop-on-pcs/spec.md)): the compositor (`sway-glassine`), the keyboard (`wvkbd-glassine`, handwriting and its samples app), the shell, Home screen, settings and first-run setup (`glassine-shell`, `glassine-home`), the terminal, the person's calendars and contacts (`glassine-pim`; `/etc/goa.conf` keeps GNOME Online Accounts, which Evolution Data Server brings when an app installs it, from adding calendar or contact accounts: GlassineOS/pim's account service is the only one), and the session service `glassine-session`, enabled at boot. Which display the session draws on is the device's stage's to say, in `/etc/glassine/display.conf` (`kind=epd` or `kind=drm`; GlassineOS/shell spec 016); without it the session is the e-ink session. The per-output settings of a device go in `/etc/glassine/sway.d/*.conf`, which both sway configurations include |
 | `eink` | any e-ink device, on `desktop`: the panel daemons (`glassine-epdd`, `glassine-epdd-desktop`, which the session starts), the keyboard's English suggestions (`glassine-predict-model-en`, until `glassine-predict-judge`, which it needs, builds for x86-64 again), and compressed swap with background-app parking (enabled at boot) |
 | `device-onyx-noteair` | the Onyx Boox Note Air's packages and system configuration, and its `targets/onyx-noteair/board.conf` as `/etc/glassine-bootimg/board.conf` (the board keys the booted system reads) |
 | `device-uefi-pc` | a generic x86-64 PC that boots by UEFI, on `desktop` (no e-ink; `/etc/glassine/display.conf` says `kind=drm`, so the session starts no panel daemon): the EFI system partition's tools (`dosfstools`), the firmware's boot entries (`efibootmgr`), the power button (busybox's `acpid`, enabled at boot), a start with no text on the console (`quiet` and no `console=`: OpenRC runs through `glassine-rc`, its output in `/var/log/rc.log`, and no getty on the first console, `scripts/quiet-console.sh`), glassine-deploy's `deploy.conf` and `targets/uefi-pc/board.conf` as `/etc/glassine-bootimg/board.conf`, both naming the installer's partitions (`glassine-system`, `glassine-userdata`); the `deploy.conf`'s `KEEP_UPDATES` is derived at the build from the installer's `devices/uefi-pc.toml` (`[data_partition] keep_updates`, `scripts/keep-updates.sh`; `installer-src`, below). Its kernel is `kernel-stable` (below), which also carries the firmware: the base has none |
+| `device-tolino-vision3hd` | the Tolino Vision 3 HD, on `reader`: glassine-deploy's `deploy.conf`, the clock from the network (`ntpd`) and `targets/tolino-vision3hd/board.conf` as `/etc/glassine-bootimg/board.conf`. Its kernel is `kernel-imx6sl`, without firmware |
 | `device-example` | a made-up device for testing: CI checks that it builds on the generic stages unchanged. Never shipped |
 | `installer-src` | (a source, not in the tree) GlassineOS/installer at the commit pinned in the Dockerfile (`INSTALLER_COMMIT`): the device descriptions, read by `device-uefi-pc` for its `KEEP_UPDATES`; the same commit as `scripts/test-pc-release-qemu.installer` (the installer CI installs the PC release with), moved together |
 | `finish` | removes build leftovers: the machine ID, apk's log |
@@ -47,6 +58,7 @@ A stage lives in `stages/<stage>/`:
 | `packages` | plain package names, one per line |
 | `lock` | the whole installed set after this stage on arm64, as `name=version` |
 | `lock.x86_64` | the same on x86-64, for a stage built there (`alpine`, `glassine-common`, `desktop`, `device-uefi-pc`, `initramfs`, `kernel-stable`) |
+| `lock.armv7` | the same on 32-bit ARM (`alpine`, `glassine-base`, `reader`, `device-tolino-vision3hd`, `initramfs`) |
 | `rootfs/` | files copied over the tree (any stage). None may belong to a package |
 | `expect` | a device stage's values its finished tree must hold, `FILE KEY=VALUE` per line (the file read as its programs read it); the validation stage checks them. The Note Air's: the partitions and the userdata reserve in `/etc/glassine/deploy.conf` |
 | `kernel-needs` | the kernel features the stage's packages need (names from GlassineOS/boot's `conf/kernel-features`, words, `#` comments). The base manifest's `needs` are these across the build's chain; the build refuses a kernel that doesn't provide them. A kernel's `provides` comes from the same table applied to its `.config` (`glassine-kernel-features derive`), taken from `scripts/kernel-features/`, a copy of boot's table and deriver that `initramfs.sh` checks equals boot's at `BOOT_COMMIT` (copy it when the table changes: only then do the kernels rebuild) |
@@ -56,7 +68,7 @@ seeds go in a stage's `rootfs/` and change only with a new base. Applications ar
 any stage, because people install them as live packages. Generic stages carry no device
 names.
 
-A new device is a new `device-<name>` stage on top of `eink` (or `desktop`, for a device whose display the kernel drives),
+A new device is a new `device-<name>` stage on top of `eink` (or `desktop`, for a device whose display the kernel drives, or `reader`, for a small 32-bit e-reader),
 and nothing above it changes.
 
 ## Locks
@@ -72,6 +84,7 @@ lock rebuilds that stage and the ones after it.
 
     scripts/lock.sh                   # rebuild from scratch, rewrite every arm64 lock
     scripts/lock.sh --arch x86_64     # the same for x86-64: every lock.x86_64
+    scripts/lock.sh --arch armv7      # and for 32-bit ARM: every lock.armv7
 
 `scripts/apk-stage.sh` reads the lock of the architecture it runs on (`apk --print-arch`):
 `lock` on aarch64, `lock.<arch>` elsewhere, and fails naming the file when the stage has
@@ -89,7 +102,7 @@ applies.) A refresh upgrades those too, so a lock never keeps an outdated versio
 because the Alpine image carries it; a check build then installs the newer locked version
 over the image's.
 
-The `lock-refresh` workflow refreshes every day, arm64's locks on an arm64 runner and
+The `lock-refresh` workflow refreshes every day, arm64's and armv7's locks on an arm64 runner and
 x86-64's on an x86-64 runner (a failed x86-64 refresh leaves its locks as they were and
 says so in the pull request; arm64's goes on), and keeps one pull
 request (branch `lock-refresh`) with the changed packages: on Mondays for any change, and
@@ -187,8 +200,8 @@ builds the default device's tree (`--build-arg DEVICE=<name>` for another).
 builds the x86-64 UEFI PC's. `scripts/build` doesn't build that target: it makes an
 Android boot image and a device tree, which a PC has neither of; `scripts/pc-release`
 makes a PC's release instead ("A release for the installer" below). How a PC selects
-its deployment is GlassineOS/boot's spec 010. On an
-amd64 computer, arm64 runs through QEMU (`docker run --privileged --rm
+its deployment is GlassineOS/boot's spec 010. `--platform linux/arm/v7 --build-arg DEVICE=tolino-vision3hd` builds the Reader's. On an
+amd64 computer, arm64 and armv7 run through QEMU (`docker run --privileged --rm
 tonistiigi/binfmt --install arm64` once). Keep to the tar export: image exports drop
 `user.*` extended attributes.
 
