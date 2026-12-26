@@ -10,3 +10,6 @@
 /etc/glassine-bootimg/board.conf ROOT_LAYOUT=deployments
 /etc/glassine-bootimg/board.conf HANDOFF=
 /etc/glassine-bootimg/board.conf WRITE_MIN_SECTOR=38912
+# the panel has a kernel driver: the session starts no panel daemon
+/etc/glassine/display.conf kind=epd
+/etc/glassine/display.conf panel=kernel

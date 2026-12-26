@@ -461,6 +461,11 @@ RUN --mount=type=bind,source=stages/reader,target=/run/stage \
     --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
+COPY stages/reader/rootfs/ /
+# the first-run setup's account, as the desktop stage makes it (see there)
+RUN getent passwd glassine-setup >/dev/null || adduser -S -D -h /var/lib/glassine/setup-home -s /bin/sh -g "first-run setup" glassine-setup; \
+    for g in input video audio seat; do id -nG glassine-setup | tr ' ' '\n' | grep -qx "$g" || addgroup glassine-setup $g; done; \
+    install -d -o glassine-setup -m 700 /var/lib/glassine/setup-home
 
 # Tolino Vision 3 HD (i.MX6SL, --platform linux/arm/v7): on reader.
 FROM reader AS device-tolino-vision3hd

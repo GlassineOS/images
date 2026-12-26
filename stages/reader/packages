@@ -1,14 +1,28 @@
 # The Reader (spec 006, FR-002): the system for a small e-ink device, on glassine-base,
-# not on the desktop. No Flatpak, browser, X server, portals or audio.
+# not on the desktop. No Flatpak, browser, X server or portals, and none of the desktop's
+# assistant or handwriting models.
 
-# the compositor and the seat it gets its devices from. No Mesa: on 32-bit ARM
-# sway-glassine is built without a GPU renderer and draws
-# with pixman.
-sway-glassine
+# the shared desktop (FR-017): the session, bar and quick settings, Settings and the
+# first-run setup, with the Home screen and the on-screen keyboard. On 32-bit ARM
+# sway-glassine is built without a GPU renderer and draws with pixman. The shell's package
+# still brings GTK, Python and the sound and Bluetooth libraries; no service of theirs is
+# started here, and they go with Settings as a native program (GlassineOS/shell spec 025)
+glassine-home
+glassine-shell
 seatd
+sway-glassine
+wvkbd-glassine
 
-# the only application for now, to prove the session: there is no reading app yet
+# the reading app
+koreader
+
+# the terminal
 foot
-font-dejavu
 
-# not here: the e-ink daemon (glassine-epdd) isn't published for armv7 yet (spec 006, FR-004)
+# one font, icon theme and set of GTK settings, so applications render
+adwaita-icon-theme
+font-dejavu
+gsettings-desktop-schemas
+
+# not here: the e-ink daemon (glassine-epdd) isn't published for armv7 yet (spec 006,
+# FR-004); the panel's kernel driver draws meanwhile (the device's display.conf)
