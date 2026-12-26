@@ -70,16 +70,19 @@ def _text(dockerfile):
 
 def pins(dockerfile, over=None):
     """ARG defaults (with overrides, applied before ${X} in a default is expanded, as
-    docker does) and ADD --checksum lines from the Dockerfile."""
+    docker does), and the files the kernel in effect (KERNEL) carries as firmware:
+    {name: sha256} from the ADD --checksum lines of its stage firmware-<KERNEL>."""
     text = _text(dockerfile)
     args = dict(re.findall(r'^ARG (\w+)=(\S+)', text, re.M))
     args.update(over or {})
     for k, v in list(args.items()):     # one level of ${X} in a default
         args[k] = re.sub(r'\$\{(\w+)\}', lambda m: args.get(m.group(1), m.group(0)), v)
     args['KERNEL_BUILD'] = f"{args.get('KERNEL_BUILD_IMAGE', '')}@{args.get('KERNEL_BUILD_DIGEST', '')}"
-    fw = {}
-    for csum, dest in re.findall(r'^ADD --checksum=sha256:([0-9a-f]{64})\s+\$\{LINUX_FIRMWARE\}\S*\s+(\S+)', text, re.M):
-        fw[dest.lstrip('/')] = csum
+    fw, stage = {}, f"firmware-{args.get('KERNEL', '')}"
+    for line in stage_lines(dockerfile).get(stage, []):
+        m = re.match(r'ADD --checksum=sha256:([0-9a-f]{64})\s+\$\{\w+\}\S*\s+(\S+)', line)
+        if m:
+            fw[m.group(2).lstrip('/')] = m.group(1)
     return args, fw
 
 
