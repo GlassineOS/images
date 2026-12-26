@@ -1,7 +1,7 @@
 # Feature Specification: A Reader image, and its updates
 
 **Feature branch:** `tolino-image`
-**Created:** 2026-12-26 · **Status:** Draft, for review; nothing is built
+**Created:** 2026-12-26 · **Status:** Approved 2026-12-26; nothing is built yet
 **Builds on:** [001-base-build](../001-base-build/spec.md),
 [002-base-boot-acceptance](../002-base-boot-acceptance/spec.md),
 [003-kernel-outputs-registry](../003-kernel-outputs-registry/spec.md) · **Interfaces
