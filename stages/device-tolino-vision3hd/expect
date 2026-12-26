@@ -1,11 +1,12 @@
 # What this device's finished tree must say (scripts/validate.sh, the validation stage):
-# FILE KEY=VALUE per line. The partitions' generic names, alike in deploy.conf and the
+# FILE KEY=VALUE per line. The partitions, alike in deploy.conf and the
 # board keys, and no kernel hand-off (spec 006, FR-013: kernel updates stay off until a
 # trial start has been shown on the device).
-/etc/glassine/deploy.conf SYSTEM_DEV=/dev/disk/by-partlabel/glassine-system
-/etc/glassine/deploy.conf USERDATA_DEV=/dev/disk/by-partlabel/glassine-userdata
+/etc/glassine/deploy.conf SYSTEM_DEV=PARTUUID=474c5352-03
+/etc/glassine/deploy.conf USERDATA_DEV=PARTUUID=474c5352-04
 /etc/glassine/deploy.conf KEEP_UPDATES=1
-/etc/glassine-bootimg/board.conf ROOT_PART=glassine-system
-/etc/glassine-bootimg/board.conf USERDATA_PART=glassine-userdata
+/etc/glassine-bootimg/board.conf ROOT_PART=PARTUUID=474c5352-03
+/etc/glassine-bootimg/board.conf USERDATA_PART=PARTUUID=474c5352-04
 /etc/glassine-bootimg/board.conf ROOT_LAYOUT=deployments
 /etc/glassine-bootimg/board.conf HANDOFF=
+/etc/glassine-bootimg/board.conf WRITE_MIN_SECTOR=38912
