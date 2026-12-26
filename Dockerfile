@@ -54,8 +54,11 @@ ARG KERNEL=sdm660
 # The 32-bit ARM kernel of kernel-imx6sl, and its device trees (no tree commit of their
 # own yet)
 # branch: glassine/imx6sl-7.1
-ARG LINUX_IMX6SL=9d28521ea3cd41c4cd62c5b682d4148ebf8c5fad
+ARG LINUX_IMX6SL=2b412f78ea20313dc99fd43e8ac03005f0f7a11c
 ARG LINUX_FIRMWARE=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20250509
+# the radio rules (32-bit ARM's kernel; a PC's come with its firmware packages)
+ARG WIRELESS_REGDB=https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git/plain
+ARG WIRELESS_REGDB_TAG=master-2025-10-07
 # the license texts of the PC kernel's linux-firmware packages: upstream's repository at
 # the tag of the packages' version (kernel-package.sh fails when the two differ) and that
 # tag's commit, and the two Raspberry Pi sources Alpine adds to brcm/ and cypress/, at
@@ -69,6 +72,9 @@ ARG RPI_FIRMWARE_NONFREE=https://raw.githubusercontent.com/RPi-Distro/firmware-n
 ARG BOOT=https://github.com/GlassineOS/boot
 # branch: main
 ARG BOOT_COMMIT=6d88d60225f086d70d39244ae58fca505585ca65
+# the same for 32-bit ARM, a pin of its own: moving it moves no other device's images
+# branch: main
+ARG BOOT_COMMIT_ARMV7=50b28cd4af27578a9d4e5f59a8b66bf1bc80ea9a
 # GlassineOS/installer: the device descriptions, for what a device stage derives from its
 # own (the UEFI PC's keep_updates; a device with a package derives in the package). The
 # same commit as scripts/test-pc-release-qemu.installer (the installer the PC release is
@@ -184,7 +190,7 @@ RUN --mount=type=bind,source=scripts/kernel-package.sh,target=/run/kernel-packag
 # names; where the stage differs from the arm64 one it is <export>-armv7, which
 # scripts/glassine_pins.py picks by the target's architecture (export_stage):
 #
-#   linux-imx6sl-src → kernel-imx6sl → kernel-export (KERNEL=imx6sl)
+#   linux-imx6sl-src + firmware-imx6sl → kernel-imx6sl → kernel-export (KERNEL=imx6sl)
 #   linux-imx6sl-src → dtb-armv7 → dtb-export-armv7
 #   initramfs-armv7 → initramfs-export-armv7
 #   kernel-export + dtb-export-armv7 + initramfs-export-armv7 → boot-armv7 → boot-export-armv7
@@ -208,15 +214,36 @@ RUN printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuit
         [ "$n" -lt 4 ] || exit 1; sleep $((15 * n)); n=$((n + 1)); done \
     && rm -rf /var/lib/apt/lists/*
 
-# No firmware: the Wi-Fi chip's isn't in linux-firmware, and the panel controller's
-# waveform belongs to the unit.
+# Firmware the imx6sl kernel needs, from linux-firmware (redistributable; never vendor
+# files) and wireless-regdb: the BCM43362's, under the names its driver asks for, and the
+# radio rules. The board settings are the ones linux-firmware gives the Tolino Shine 2 HD;
+# the Vision 3 HD's own differ in four values (antenna gain, a detection threshold, spur
+# avoidance, an id). Networks were found with them on the device on 2026-12-26; range and
+# speed weren't measured. The panel controller's waveform belongs to the unit: not here.
+FROM scratch AS firmware-imx6sl
+ARG LINUX_FIRMWARE WIRELESS_REGDB WIRELESS_REGDB_TAG
+ADD --checksum=sha256:24e9c2eb18628f855e8d9453cdef2cf66ba06ee0dcfa9c664adce144e7ca2c5f \
+    ${LINUX_FIRMWARE}/cypress/cyfmac43362-sdio.bin /brcm/brcmfmac43362-sdio.bin
+ADD --checksum=sha256:e23ece8361347bddf9cd1045df570ce35b9aaa2427508814a1547bd145911944 \
+    ${LINUX_FIRMWARE}/brcm/brcmfmac43362-sdio.WC121.txt /brcm/brcmfmac43362-sdio.kobo,tolino-vision3hd.txt
+ADD --checksum=sha256:ae0db6cc4db33941148df0f67de53e76a77b1b5a46b3165edb7040aa2750015f \
+    ${LINUX_FIRMWARE}/LICENCE.cypress /LICENCE.cypress
+ADD --checksum=sha256:b16056fc91b82a0e3e8de8f86c2dac98201aa9dc3cbd33e8d38f1b087fcec30d \
+    ${LINUX_FIRMWARE}/LICENCE.broadcom_bcm43xx /LICENCE.broadcom_bcm43xx
+ADD --checksum=sha256:5560f4f0fdac7d1bb2adf8d4d083f39e3bee5ba55192feadadc091df55a813eb \
+    ${WIRELESS_REGDB}/regulatory.db?h=${WIRELESS_REGDB_TAG} /regulatory.db
+ADD --checksum=sha256:5dd27969661bed1e021ce435f535a53f201705bda14c2dba0db6353d1cdc6fff \
+    ${WIRELESS_REGDB}/regulatory.db.p7s?h=${WIRELESS_REGDB_TAG} /regulatory.db.p7s
+ADD --checksum=sha256:678b0df753c86198fc496d1f1033429bbd57f101472132ee7eaaf9f5e0a7fae1 \
+    ${WIRELESS_REGDB}/LICENSE?h=${WIRELESS_REGDB_TAG} /LICENSE.wireless-regdb
+
 FROM kernel-build-armv7 AS kernel-imx6sl
 ARG KERNEL_BUILD_IMAGE KERNEL_BUILD_DIGEST LINUX LINUX_IMX6SL
 ARG KCACHE=kernel-imx6sl
 ARG JOBS
 RUN --mount=type=bind,from=linux-imx6sl-src,source=/src/linux,target=/src/linux \
     --mount=type=bind,source=stages/kernel-imx6sl,target=/run/stage \
-    --mount=type=tmpfs,target=/run/firmware \
+    --mount=type=bind,from=firmware-imx6sl,target=/run/firmware \
     --mount=type=bind,source=scripts/kernel-features,target=/run/features \
     --mount=type=bind,source=scripts/kernel-arm.sh,target=/run/kernel-arm.sh \
     --mount=type=cache,id=${KCACHE}-${KERNEL_BUILD_DIGEST},target=/cache,sharing=locked \
@@ -469,6 +496,13 @@ RUN --mount=type=bind,source=scripts/git-fetch.sh,target=/run/git-fetch.sh \
     && sh /run/git-fetch.sh boot-src "$BOOT" "$BOOT_COMMIT" /src/boot
 WORKDIR /src/boot
 
+FROM --platform=$BUILDPLATFORM ${ALPINE} AS boot-src-armv7
+ARG BOOT BOOT_COMMIT_ARMV7
+RUN --mount=type=bind,source=scripts/git-fetch.sh,target=/run/git-fetch.sh \
+    apk add -q --no-cache git \
+    && sh /run/git-fetch.sh boot-src-armv7 "$BOOT" "$BOOT_COMMIT_ARMV7" /src/boot
+WORKDIR /src/boot
+
 FROM alpine AS initramfs
 ARG LOCK=check
 RUN --mount=type=bind,source=stages/initramfs,target=/run/stage \
@@ -485,7 +519,7 @@ RUN --mount=type=bind,from=boot-src,source=/src/boot,target=/src/boot \
 FROM scratch AS initramfs-export
 COPY --from=initramfs /out/ /
 
-# 32-bit ARM's initramfs: the same script and pin, its own stages, so that a change for
+# 32-bit ARM's initramfs: the same script, its own pin and stages, so that a change for
 # one architecture moves no other's registry key (docs/registry.md). The tools come from
 # stages/initramfs, with its lock.armv7.
 FROM alpine AS initramfs-armv7
@@ -494,12 +528,11 @@ RUN --mount=type=bind,source=stages/initramfs,target=/run/stage \
     --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
-ARG BOOT_COMMIT
-RUN --mount=type=bind,from=boot-src,source=/src/boot,target=/src/boot \
+ARG BOOT_COMMIT_ARMV7
+RUN --mount=type=bind,from=boot-src-armv7,source=/src/boot,target=/src/boot \
     --mount=type=bind,source=scripts/kernel-features,target=/run/features \
     --mount=type=bind,source=scripts/initramfs.sh,target=/run/initramfs.sh \
-    --mount=type=bind,source=scripts/initramfs-armv7.sh,target=/run/initramfs-armv7.sh \
-    COMMIT=$BOOT_COMMIT sh /run/initramfs-armv7.sh
+    COMMIT=$BOOT_COMMIT_ARMV7 sh /run/initramfs.sh
 
 FROM scratch AS initramfs-export-armv7
 COPY --from=initramfs-armv7 /out/ /
@@ -532,7 +565,7 @@ ARG DEVICE CMDLINE_EXTRA
 RUN --mount=type=bind,from=kernel-export,source=/modules,target=/run/modules \
     --mount=type=bind,from=dtb-export-armv7,source=/boot/dtb,target=/run/dtb \
     --mount=type=bind,from=initramfs-export-armv7,source=/boot/initramfs,target=/run/initramfs \
-    --mount=type=bind,from=boot-src,source=/src/boot,target=/src/boot \
+    --mount=type=bind,from=boot-src-armv7,source=/src/boot,target=/src/boot \
     --mount=type=bind,source=targets/${DEVICE},target=/run/target \
     --mount=type=bind,source=scripts/bootimg-armv7.sh,target=/run/bootimg.sh \
     DEVICE=$DEVICE CMDLINE_EXTRA="$CMDLINE_EXTRA" sh /run/bootimg.sh

@@ -442,7 +442,7 @@ def main(argv):
 
     # a target whose exports (its target file's exports=) have no boot image: a PC
     boot_image = not texp or 'boot-export' in texp
-    k = kernel_fit(kdir, target, words(needs), args.get('BOOT_COMMIT'), boot_image)
+    k = kernel_fit(kdir, target, words(needs), args.get('BOOT_COMMIT_ARMV7' if arch == 'armv7' else 'BOOT_COMMIT'), boot_image)
     features = k['features']
 
     lock = take_lock(adir)
