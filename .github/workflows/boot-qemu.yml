@@ -306,6 +306,11 @@ jobs:
       publish: ${{ steps.chan.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
+      # the initramfs and boot exports are packed on amd64: without its emulation the preflight
+      # stops before this job can say that they aren't published yet
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: amd64
       - uses: docker/setup-buildx-action@v4
       # materialization mounts btrfs on loop devices
       - run: sudo modprobe btrfs
