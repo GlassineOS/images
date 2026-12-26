@@ -1,0 +1,14 @@
+# The Reader (spec 006, FR-002): the system for a small e-ink device, on glassine-base,
+# not on the desktop. No Flatpak, browser, X server, portals or audio.
+
+# the compositor and the seat it gets its devices from. Mesa is not listed: what
+# sway-glassine links (libEGL, libGLESv2, libgbm) comes as its dependencies, and it draws
+# with pixman, so no GPU drivers.
+sway-glassine
+seatd
+
+# the only application for now, to prove the session: there is no reading app yet
+foot
+font-dejavu
+
+# not here: the e-ink daemon (glassine-epdd) isn't published for armv7 yet (spec 006, FR-004)
