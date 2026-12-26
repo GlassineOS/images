@@ -1,0 +1,7 @@
+format=1
+# Tolino Vision 3 HD (i.MX6SL, 32-bit ARM): the hardware a build for this device is for.
+# The keys are those of targets/onyx-noteair/target.
+arch=armv7
+soc=imx6sl
+kernel=imx6sl
+dts=nxp/imx/imx6sl-tolino-vision3hd

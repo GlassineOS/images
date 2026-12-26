@@ -418,11 +418,14 @@ def main(argv):
     if not chain:
         raise Fail(f'{dockerfile}: the chain of {target} has no stage with a lock ({lf})')
     locks = glassine_pins.locks_digest(chain, stages_dir, arch)
-    all_locked = [(n, os.path.join(stages_dir, n, lf)) for n in glassine_pins.locked(
-        glassine_pins.reachable(dockerfile, [glassine_pins.BASE_STAGE, 'boot-export'], over), stages_dir, arch)]
+    all_locked = [(glassine_pins.stage_dir(n), os.path.join(stages_dir, glassine_pins.stage_dir(n), lf)) for n in glassine_pins.locked(
+        glassine_pins.reachable(dockerfile, [glassine_pins.export_stage(dockerfile, e, arch)
+                                             for e in (glassine_pins.BASE_STAGE, 'boot-export')], over),
+        stages_dir, arch)]
     args = glassine_pins.build_args(dockerfile, over)
     defaults = glassine_pins.build_args(dockerfile, tdefaults)
-    inputs = glassine_pins.branches(dockerfile)
+    texp = next((ln[8:] for ln in tlines if ln.startswith('exports=')), '').split()
+    inputs = glassine_pins.target_inputs(dockerfile, over, arch, texp or None)
     info = build_info(o['info'], inputs)
     if 'images_commit' not in info:
         c = git(repo, 'rev-parse', 'HEAD')
@@ -438,9 +441,8 @@ def main(argv):
     print(f'materialize: chain {" → ".join(chain)}, locks {locks}')
 
     # a target whose exports (its target file's exports=) have no boot image: a PC
-    texp = next((ln[8:] for ln in tlines if ln.startswith('exports=')), '').split()
     boot_image = not texp or 'boot-export' in texp
-    k = kernel_fit(kdir, target, words(needs), args.get('BOOT_COMMIT'), boot_image)
+    k = kernel_fit(kdir, target, words(needs), args.get('BOOT_COMMIT_ARMV7' if arch == 'armv7' else 'BOOT_COMMIT'), boot_image)
     features = k['features']
 
     lock = take_lock(adir)

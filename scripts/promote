@@ -205,7 +205,13 @@ def check(rec, path, o, work, log):
     except ValueError:
         built = int(time.time())
         fails.append(f'built={rec.get("built", "")}: not a time')
-    missing = sorted(set(repos) - set(inputs))
+    # a record names the inputs its own target is built from (the target file at that commit)
+    target = rec.get('target', '')
+    rc, tf, _ = git('show', f'{src}:targets/{target}/target')
+    conf = dict(x.split('=', 1) for x in tf.splitlines() if '=' in x and not x.startswith('#')) if rc == 0 else {}
+    over = {'DEVICE': target, **({'KERNEL': conf['kernel']} if conf.get('kernel') else {})}
+    need = glassine_pins.target_inputs(dockerfile, over, conf.get('arch') or 'arm64') if rc == 0 else repos
+    missing = sorted(set(need) - set(inputs))
     if missing:
         fails.append(f'the record has no input {" ".join(missing)} (the Dockerfile at {src[:12]} pins it)')
     for n, i in enumerate(inputs):

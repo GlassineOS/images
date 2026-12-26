@@ -1,0 +1,12 @@
+# The i.MX6SL kernel (32-bit ARM): the Tolino Vision 3 HD's, and any other device whose
+# target names kernel=imx6sl. Read by scripts/kernel-arm.sh; the source commit is pinned
+# in the Dockerfile (LINUX_IMX6SL). The keys are stages/kernel-sdm660/kernel's, and:
+#   arch       the kernel's ARCH
+#   cross      the cross compiler's prefix (the kernel-build-armv7 stage installs it)
+#   image      the image the bootloader starts
+flavor=imx6sl
+defconfig=glassine_imx6sl_defconfig
+fragments=
+arch=arm
+cross=arm-linux-gnueabihf-
+image=zImage

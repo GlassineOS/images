@@ -26,11 +26,11 @@ without a name or time, kernel.manifest (every key, every checksum recomputed), 
 modules (vermagic, no signatures, no symlinks or special files), firmware/ against the
 pinned checksums, and each device tree and its manifest.
 """
-import gzip, hashlib, os, re, stat, sys, zlib
+import gzip, hashlib, os, re, stat, subprocess, sys, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from glassine_pins import pins  # noqa: E402
+from glassine_pins import pins, stages  # noqa: E402
 
 KM_KEYS = ['format', 'release', 'source', 'builder', 'layout', 'config_sha256', 'image_sha256',
            'modules_sha256', 'firmware', 'provides', 'features']
@@ -128,8 +128,23 @@ def ikconfig(image):
     return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(image[i + 8:])
 
 
+def zimage_payload(data, rel):
+    """The vmlinux inside a 32-bit ARM zImage's gzip payload, or b'' (none found)."""
+    want = b'Linux version ' + rel.encode() + b' '
+    i = data.find(b'\x1f\x8b\x08')
+    while i >= 0:
+        try:
+            out = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data[i:])
+            if want in out:
+                return out
+        except zlib.error:
+            pass
+        i = data.find(b'\x1f\x8b\x08', i + 1)
+    return b''
+
+
 def stage_info(stage):
-    """(flavor, modules, build.config lines) of stages/<stage>/."""
+    """(flavor, modules, build.config lines, image) of stages/<stage>/."""
     d = os.path.join(HERE, '..', 'stages', stage)
     kv = {}
     for line in read(os.path.join(d, 'kernel')).decode().splitlines():
@@ -138,16 +153,18 @@ def stage_info(stage):
             kv[k.strip()] = v.strip()
     want = [x for x in read(os.path.join(d, 'build.config')).decode().splitlines()
             if re.match(r'(CONFIG_[A-Za-z0-9_]+=|# CONFIG_[A-Za-z0-9_]+ is not set$)', x)]
-    return kv.get('flavor', ''), kv.get('modules', 'yes'), want
+    return kv.get('flavor', ''), kv.get('modules', 'yes'), want, kv.get('image', 'Image.gz')
 
 
 def check_kernel(out, args, fw_pins, stage=None):
     stage = stage or f'kernel-{args.get("KERNEL")}'
-    s_flavor, s_modules, s_want = stage_info(stage)
+    s_flavor, s_modules, s_want, image_name = stage_info(stage)
     if s_modules not in ('yes', 'no'):
         err(f'stages/{stage}/kernel: modules={s_modules}, not yes or no')
     nomod = s_modules == 'no'
-    if nomod:
+    # a kernel without firmware of its own: no modules, or no firmware-<kernel> stage
+    kernel = stage.removeprefix('kernel-')
+    if nomod or f'firmware-{kernel}' not in stages(os.path.join(HERE, '..', 'Dockerfile')):
         fw_pins = {}
     mods = os.path.join(out, 'modules')
     rels = sorted(os.listdir(mods)) if os.path.isdir(mods) else []
@@ -156,7 +173,9 @@ def check_kernel(out, args, fw_pins, stage=None):
         return None
     rel = rels[0]
     d = os.path.join(mods, rel)
-    commit = args['LINUX_SDM660']
+    # the stage's pin: LINUX_<KERNEL>, the recovery's stage the same as its system kernel's
+    pin = 'LINUX_' + stage.removeprefix('kernel-').removesuffix('recovery').upper()
+    commit = args[pin]
     m = re.fullmatch(r'(\d+\.\d+\.\d+(?:-rc\d+)?)-([a-z0-9]+)\.([0-9a-f]{6})-g([0-9a-f]{12})', rel)
     if not m:
         err(f'release {rel}: not <KERNELVERSION>-<flavor>.<cfg6>-g<commit12>')
@@ -181,17 +200,23 @@ def check_kernel(out, args, fw_pins, stage=None):
     if 'dtbs' in km:
         err('kernel.manifest has dtbs (a kernel record names no device tree)')
 
-    gz = read(os.path.join(d, 'Image.gz'))
-    gzip_is_stable(gz, 'Image.gz')
-    (ok if km.get('image_sha256') == sha(gz) else err)('kernel.manifest image_sha256 matches Image.gz')
-    image = gzip.decompress(gz)
-    (ok if b'Linux version ' + rel.encode() + b' ' in image else err)(
-        f'Image.gz says "Linux version {rel} " (what --expect-release checks)')
-    if image[56:60] != b'ARM\x64':
-        err('Image.gz: no arm64 Image header magic')
+    gz = read(os.path.join(d, image_name))
+    (ok if km.get('image', 'Image.gz') == image_name else err)(f'kernel.manifest image={km.get("image", "(Image.gz)")}')
+    (ok if km.get('image_sha256') == sha(gz) else err)(f'kernel.manifest image_sha256 matches {image_name}')
+    if image_name == 'zImage':
+        (ok if gz[0x24:0x28] == bytes.fromhex('18286f01') else err)('zImage: the ARM zImage magic')
+        image = zimage_payload(gz, rel)
+        (ok if image else err)(f'zImage holds "Linux version {rel} " in its gzip payload')
+    else:
+        gzip_is_stable(gz, 'Image.gz')
+        image = gzip.decompress(gz)
+        (ok if b'Linux version ' + rel.encode() + b' ' in image else err)(
+            f'Image.gz says "Linux version {rel} " (what --expect-release checks)')
+        if image[56:60] != b'ARM\x64':
+            err('Image.gz: no arm64 Image header magic')
     cfg = ikconfig(image)
     if cfg is None:
-        err('Image.gz: no embedded configuration (CONFIG_IKCONFIG), cfg6 not checked')
+        err(f'{image_name}: no embedded configuration (CONFIG_IKCONFIG), cfg6 not checked')
     else:
         (ok if km.get('config_sha256') == sha(cfg) else err)(
             'kernel.manifest config_sha256 matches the configuration in the kernel')
@@ -210,7 +235,7 @@ def check_kernel(out, args, fw_pins, stage=None):
             (err if 'CONFIG_MODULES=y' in lines else ok)('no modules (CONFIG_MODULES not set)')
             mods_on = sorted(x for x in lines if x.endswith('=m'))
             (err if mods_on else ok)('no option is a module' + (f' ({mods_on[:5]})' if mods_on else ''))
-        else:
+        elif 'CONFIG_MODULE_SIG=y' in lines:      # else no key is made at all
             for need in ['CONFIG_MODULE_SIG_KEY=""', '# CONFIG_MODULE_SIG_ALL is not set']:
                 (ok if need in lines else err)(f'no build-time signing key: {need}')
             (err if 'CONFIG_MODULE_SIG_FORCE=y' in lines else ok)('signatures not enforced (CONFIG_MODULE_SIG_FORCE)')
@@ -252,9 +277,11 @@ def check_kernel(out, args, fw_pins, stage=None):
                 err(f'modules/{rel}/{r}: not a regular file')
                 continue
             data = read(p)
-            if r not in ('Image.gz', 'kernel.manifest'):     # top level only
+            if r not in (image_name, 'kernel.manifest'):     # top level only
                 lines.append(f'{r} {sha(data)}\n')
-            if f.endswith('.ko'):
+            if f.endswith('.ko.zst'):        # CONFIG_MODULE_COMPRESS_ZSTD
+                data = subprocess.run(['zstd', '-dcq'], input=data, capture_output=True, check=True).stdout
+            if f.endswith(('.ko', '.ko.zst')):
                 kos += 1
                 if b'vermagic=' + rel.encode() + b' ' not in data:
                     bad_vm.append(r)

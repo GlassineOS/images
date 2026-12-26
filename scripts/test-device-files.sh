@@ -39,6 +39,34 @@ open(t + "/fw/MODEM.B03", "wb").write(b"x" * 100)
 open(t + "/fw/PANEL.WBF", "wb").write(b"x" * 10)
 open(t + "/fw/TZ.MBN", "wb").write(b"x" * 10)
 wbf(t + "/proc/x/skipped", 4096)                      # /proc is skipped
+# the unit data of an i.MX e-paper reader (the Tolino), planted fakes
+def fdt(path, vcom_props, name="vcom"):
+    names, st = [], b""
+    def prop(k, v):
+        nonlocal names
+        off = sum(len(x) + 1 for x in names); names.append(k)
+        return struct.pack(">III", 3, len(v), off) + v + b"\0" * (-len(v) % 4)
+    def begin(n):
+        n = n.encode() + b"\0"
+        return struct.pack(">I", 1) + n + b"\0" * (-len(n) % 4)
+    end = struct.pack(">I", 2)
+    st = begin("") + begin("pmic@68") + begin("vcom") + prop("regulator-name", name.encode() + b"\0")
+    for k in vcom_props:
+        st += prop(k, struct.pack(">I", 1230000))
+    st += end + end + end + struct.pack(">I", 9)
+    sb = b"".join(x.encode() + b"\0" for x in names)
+    head = struct.pack(">10I", 0xd00dfeed, 56 + len(st) + len(sb), 56, 56 + len(st), 40, 17, 16, 0, len(sb), len(st))
+    open(path, "wb").write(head + b"\0" * 16 + st + sb)
+r = t + "/reader"
+import os
+os.mkdir(r)
+open(r + "/waveform.bin", "wb").write(bytes.fromhex("fff5afff78563412") + b"\0" * 100)
+open(r + "/hwcfg.bin", "wb").write(b"HW CONFIG v2.0" + b"\0" * 100)
+open(r + "/emmc.img.panel.json", "w").write("{}")
+open(r + "/epdc_ED060XX.fw", "wb").write(b"x" * 10)
+fdt(r + "/with-vcom.dtb", ["regulator-min-microvolt", "regulator-max-microvolt"])
+fdt(r + "/published.dtb", [])                        # names no voltage: passes
+fdt(r + "/other-regulator.dtb", ["regulator-min-microvolt"], name="v3p3")
 EOF
 cp /bin/busybox $T/usr/lib/a/
 mkdir -p $T/lib/firmware/qcom $T/usr/lib/firmware; echo x > $T/lib/firmware/qcom/a530_pm4.fw; echo x > $T/usr/lib/firmware/cam.fw
@@ -54,6 +82,8 @@ check "split image names (.mdt, .bNN next to it, .wbf)" "echo \"\$out\" | grep -
 check "the same names in upper case (.MDT, .B03 next to it, .WBF, .MBN)" "[ \"\$(echo \"\$out\" | grep -c -e ^/fw/MODEM.MDT: -e ^/fw/MODEM.B03: -e ^/fw/PANEL.WBF: -e ^/fw/TZ.MBN:)\" = 4 ]"
 check "ordinary files pass (busybox, ELF32, RIFF, size field only, lone .b02)" "! echo \"\$out\" | grep -q -e busybox -e plain32 -e sound.wav -e notwbf -e lonely"
 check "anything under /lib/firmware and /usr/lib/firmware" "echo \"\$out\" | grep -q \"^/lib/firmware/qcom/a530_pm4.fw: firmware in the base\" && echo \"\$out\" | grep -q \"^/usr/lib/firmware/cam.fw:\""
+check "a reader'"'"'s unit data: waveform, hardware block, panel values, waveform firmware, a tree with VCOM" "[ \"\$(echo \"\$out\" | grep -c -e ^/reader/waveform.bin: -e ^/reader/hwcfg.bin: -e ^/reader/emmc.img.panel.json: -e ^/reader/epdc_ED060XX.fw: -e ^/reader/with-vcom.dtb:)\" = 5 ]"
+check "a device tree without a VCOM voltage passes" "! echo \"\$out\" | grep -q -e published.dtb -e other-regulator.dtb"
 check "/proc skipped, symlinks not followed" "! echo \"\$out\" | grep -q -e /proc/ -e /link:"
 check "symlinks count by place and name (under /lib/firmware, *.mbn), dangling or not" "echo \"\$out\" | grep -qx \"/lib/firmware/linkfw: firmware in the base (it goes with the kernel or comes from the device seed) (a symlink)\" && echo \"\$out\" | grep -qx \"/usr/lib/a/link.mbn: a firmware image name (.mdt/.mbn) (a symlink)\""
 out2=$(/tmp/device-files $T/) && rc2=0 || rc2=$?
@@ -70,7 +100,7 @@ else
 	echo "skipped: unreadable entries (needs root in the container to run the check as nobody)"
 fi
 rm -rf $U /tmp/uerr
-rm -rf $T/usr/lib/a/panel.bin $T/usr/lib/a/modem $T/fw $T/usr/lib/a/link $T/usr/lib/a/link.mbn $T/lib/firmware $T/usr/lib/firmware
+rm -rf $T/usr/lib/a/panel.bin $T/usr/lib/a/modem $T/fw $T/usr/lib/a/link $T/usr/lib/a/link.mbn $T/reader $T/lib/firmware $T/usr/lib/firmware
 # what is left: busybox, plain32, sound.wav and notwbf, and the waveform under /proc,
 # which passes only because /proc is skipped (the lone .b02 went with /fw)
 check "a clean tree: exit 0" "/tmp/device-files $T >/dev/null"

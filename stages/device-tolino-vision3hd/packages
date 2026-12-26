@@ -1,0 +1,3 @@
+# Tolino Vision 3 HD: what its hardware needs beyond the Reader's packages (the kernel is
+# not in the base chain). Its configuration files are in rootfs/.
+# The Wi-Fi chip's firmware comes with the kernel (Dockerfile, firmware-imx6sl).

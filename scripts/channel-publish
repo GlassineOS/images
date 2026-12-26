@@ -52,7 +52,7 @@ while [ $# -gt 0 ]; do
 done
 [ -d "$A" ] && [ -n "$TARGET" ] || { sed -n 's/^#   //p' "$0" >&2; exit 2; }
 A=$(cd "$A" && pwd)
-[ -n "$KEYS" ] || KEYS=$P/stages/glassine-common/rootfs/usr/share/glassine/keys/channel
+[ -n "$KEYS" ] || KEYS=$P/stages/glassine-base/rootfs/usr/share/glassine/keys/channel
 [ -n "$NEWKEYS" ] || NEWKEYS=$KEYS
 W=$(mktemp -d "${RUNNER_TEMP:-/tmp}/channel-publish.XXXXXX")
 trap 'rm -f "$W/key" 2>/dev/null; rm -rf "$W"' EXIT

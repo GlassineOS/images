@@ -371,7 +371,8 @@ def pc_parts(o, adir, repo, target, tconf, m, brec, boot_dir, work):
     # the boot modules, by boot's own script on the kernel's tree
     if not os.path.isfile(os.path.join(boot_dir, 'build-boot-modules.sh')):
         raise Fail(f'boot at {boot_dir}: no build-boot-modules.sh')
-    plat = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}.get(tconf.get('arch', ''))
+    plat = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64',
+            'armv7': 'arm/v7'}.get(tconf.get('arch', ''))
     if not plat:
         raise Fail(f'targets/{target}/target: arch={tconf.get("arch")} is not one this knows')
     bm = os.path.join(work, 'bm')

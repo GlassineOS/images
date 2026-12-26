@@ -158,7 +158,7 @@ BASE_EXPORT = glassine_pins.BASE_STAGE
 KERNEL_EXPORTS = glassine_pins.REGISTRY_EXPORTS
 GIB = 1 << 30
 ARCHES = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64',
-          'armv7l': 'arm', 'riscv64': 'riscv64', 'ppc64le': 'ppc64le', 's390x': 's390x'}
+          'armv7l': 'arm', 'riscv64': 'riscv64', 'ppc64le': 'ppc64le', 's390x': 's390x', 'armv7': 'arm/v7'}
 
 
 class Fail(Exception):
@@ -427,13 +427,13 @@ def same_url(a, b):
     return norm(a) == norm(b)
 
 
-def local_inputs(dockerfile, local, over):
+def local_inputs(dockerfile, local, over, arch='arm64'):
     """--local NAME=DIR: (failures, {input: facts}, covered) for every input of each
     named repository: dir, commit, tree, url, stage and path (its source stage), size
     (bytes of the commit's files); covered: every input of a named repository, also
     when its checkout failed a check. over: the overrides without the local commits."""
     fails, out, covered = [], {}, set()
-    branches = glassine_pins.branches(dockerfile)
+    branches = glassine_pins.target_inputs(dockerfile, over, arch)
     rep = glassine_pins.repos(dockerfile)
     src = glassine_pins.sources(dockerfile)
     args, _ = glassine_pins.pins(dockerfile, over)
@@ -599,11 +599,27 @@ def preflight(o, target, adir, work, log):
     over['DEVICE'] = target
     facts['over'] = {k: v for k, v in o['args'].items() if k != 'DEVICE'}
 
+    # the target's kernel stage is its KERNEL, as scripts/registry and materialize take it:
+    # a default, not an override (no trial). Passed to docker only where it differs from
+    # the Dockerfile's
+    kover = {}
+    if trec.get('kernel') and 'KERNEL' not in o['args']:
+        def kernel_arg():
+            default = glassine_pins.pins(dockerfile, {'DEVICE': target})[0].get('KERNEL')
+            # a kernel without a stage is left to preflight's check, which names it
+            if f"kernel-{trec['kernel']}" not in glassine_pins.stages(dockerfile):
+                return {}
+            return {'KERNEL': trec['kernel']} if default not in (None, trec['kernel']) else {}
+        kover = guard('the Dockerfile', kernel_arg) or {}
+    over.update(kover)
+    facts['kover'] = kover
+
     # local checkouts: their commits are the inputs' commits from here on
     covered = set()
     if o['local']:
         def local():
-            lf, li, cov = local_inputs(dockerfile, o['local'], dict(facts['over']))
+            lf, li, cov = local_inputs(dockerfile, o['local'], {**facts['over'], **kover, 'DEVICE': target},
+                                       arch or 'arm64')
             fails.extend(lf)
             covered.update(cov)
             return li
@@ -631,11 +647,13 @@ def preflight(o, target, adir, work, log):
         if first_parent != 'scratch' and not re.search(r'[:@/]', first_parent):
             fails.append(f'the base chain of {target} starts from {first_parent!r}: no such stage '
                          f'(expected one stage per device, device-{target})')
-        for name in glassine_pins.reachable(dockerfile, [BASE_EXPORT] + KERNEL_EXPORTS, over):
-            sd = os.path.join(stages_dir, name)
+        roots = [glassine_pins.export_stage(dockerfile, e, arch or 'arm64')
+                 for e in [BASE_EXPORT] + KERNEL_EXPORTS]
+        for name in glassine_pins.reachable(dockerfile, roots, over):
+            sd = os.path.join(stages_dir, glassine_pins.stage_dir(name))
             lf = glassine_pins.lock_file(arch or 'arm64')
             if os.path.isfile(os.path.join(sd, 'packages')) and not os.path.isfile(os.path.join(sd, lf)):
-                fails.append(f'stage {name}: no lock (stages/{name}/{lf}; scripts/lock.sh writes it)')
+                fails.append(f'stage {name}: no lock (stages/{glassine_pins.stage_dir(name)}/{lf}; scripts/lock.sh writes it)')
         return args
     args = guard('the Dockerfile', pins_checks) or {}
 
@@ -679,7 +697,7 @@ def preflight(o, target, adir, work, log):
             need.setdefault(i, []).append(e)
 
     # the git inputs: (url, commit) → the inputs and branches it serves
-    branches = guard('the git inputs', glassine_pins.branches, dockerfile) or {}
+    branches = guard('the git inputs', glassine_pins.target_inputs, dockerfile, over, arch or 'arm64') or {}
     repo_args = guard('the git inputs', glassine_pins.repos, dockerfile) or {}
     fetches = {}
     lfetches = {}
@@ -691,7 +709,10 @@ def preflight(o, target, adir, work, log):
     builders = guard('the builder images', glassine_pins.builders, dockerfile, over) or {}
     # the stages this build runs: the base's, and those of the exports built here
     def used_stages():
-        names = glassine_pins.reachable(dockerfile, [BASE_EXPORT] + built, over, stop=set(pulled))
+        def sname(e):
+            return glassine_pins.export_stage(dockerfile, e, arch or 'arm64')
+        names = glassine_pins.reachable(dockerfile, [sname(e) for e in [BASE_EXPORT] + built], over,
+                                        stop={sname(e) for e in pulled})
         st = glassine_pins.stages(dockerfile, args)
         return names, {st[n][0] for n in names}
     names, froms = guard('the stages', used_stages) or ([], set())
@@ -710,7 +731,7 @@ def preflight(o, target, adir, work, log):
     os.makedirs(work, exist_ok=True)
     info = facts['info']
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
-        f_emu = ex.submit(check_emulation, arch, others) if arch else None
+        f_emu = ex.submit(check_emulation, ARCHES.get(arch, arch), others) if arch else None
         f_priv = ex.submit(check_privileged, image)
         fetched = {key: v for key, v in fetches.items() if any(i in need for i, _ in v)}
         f_git = {key: ex.submit(check_git, work, n, key[0], key[1], sorted({b for _, b in v}), log)
@@ -948,11 +969,16 @@ def main(argv):
                 log(f'{e}: ' + (f'pull {facts["pulled"][e]}' if e in facts['pulled'] else 'build here'))
             return 0
         over = facts['over']
-        plat = f'linux/{facts["arch"]}'
+        kover = facts['kover']
+        arch = facts['arch']
+        platarch = ARCHES.get(arch, arch)
+        plat = f'linux/{platarch}'
+        # the layer cache's suffix, as scripts/registry's cache_arch: none for arm64
+        suffix = '' if platarch == 'arm64' else platarch.replace('arm/', 'arm')
         timeout = int(os.environ.get('BUILD_TIMEOUT', 14400))
         common = ['docker', 'buildx', 'build', '--progress=plain', '--platform', plat,
                   '--build-arg', f'DEVICE={target}']
-        for k, v in over.items():
+        for k, v in {**over, **kover}.items():
             common += ['--build-arg', f'{k}={v}']
 
         # the local checkouts: each commit in a fresh shallow checkout, the source stage's
@@ -999,16 +1025,20 @@ def main(argv):
             if name in KERNEL_EXPORTS:
                 extra += glassine_registry.contexts(name, keys, pulled)
                 if not o['no_registry'] and not o['no_cache']:
-                    extra += ['--cache-from', f'type=registry,ref={glassine_registry.cache_ref(name)}']
+                    extra += ['--cache-from', f'type=registry,ref={glassine_registry.cache_ref(name, suffix)}']
             if o['no_cache']:
-                need = glassine_pins.reachable(dockerfile, [name], {**over, 'DEVICE': target}, stop=set(pulled))
+                need = glassine_pins.reachable(
+                    dockerfile, [glassine_pins.export_stage(dockerfile, name, arch)],
+                    {**over, **kover, 'DEVICE': target},
+                    stop={glassine_pins.export_stage(dockerfile, e, arch) for e in pulled})
                 fresh = [n for n in need if n not in built and n not in contexts]
                 built.update(need)
                 if fresh:
                     extra += ['--no-cache-filter', ','.join(fresh)]
             log(f'build: {name} ...')
             t = time.monotonic()
-            rc, out = log.stream(common + extra + ['--target', name, '-o', dest, REPO], timeout)
+            stage = glassine_pins.export_stage(dockerfile, name, arch)
+            rc, out = log.stream(common + extra + ['--target', stage, '-o', dest, REPO], timeout)
             if rc != 0:
                 log(f'build: {name} failed (exit {rc}{", timeout" if rc == 124 else ""}):\n{tail(out)}')
                 return 1
@@ -1024,7 +1054,7 @@ def main(argv):
 
         # the checks
         t = time.monotonic()
-        kargs = [x for k, v in over.items() for x in ('--arg', f'{k}={v}')]
+        kargs = [x for k, v in {**over, **kover}.items() for x in ('--arg', f'{k}={v}')]
         # the boot image of a build that sets CMDLINE_EXTRA is checked with those words;
         # any other must carry no glassine.devmode
         bargs = ['--cmdline-extra', over['CMDLINE_EXTRA']] if over.get('CMDLINE_EXTRA', '').strip() else []

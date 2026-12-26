@@ -77,6 +77,15 @@ takes its own from its own storage. Without a panel voltage it doesn't power the
 **When** this target is added,
 **Then** their bases hold the same packages and files as before.
 
+### Scenario 7 – The Glassine desktop on a small device (P1)
+
+**Given** a Reader that has just been installed,
+**When** the person starts it,
+**Then** the first-run setup, the bar, the on-screen keyboard and the settings are the ones
+the other devices have, at a size that can be read and tapped on this screen.
+**When** the device has no Bluetooth, sound or pen,
+**Then** the settings and the bar don't offer them, and what serves only them isn't installed.
+
 ## Requirements
 
 ### The image
@@ -97,6 +106,15 @@ takes its own from its own storage. Without a panel voltage it doesn't power the
   inside its boot image, because the bootloader knows neither.
 - **FR-007**: The build fails on unit data and vendor files, with this device's file
   kinds added to the check.
+
+- **FR-017**: The Reader uses the shared shell, settings and first-run setup. There is no
+  second shell. What only some devices need (Bluetooth, sound, media control, pen) is
+  optional in the shared package, and leaving it out changes no other device (Scenario 6).
+- **FR-018**: The bar and the settings show only what the device has, decided from the
+  device itself or its own settings, never from a device's name in shared code.
+- **FR-019**: The memory of the session is measured on the device with the bar, the
+  settings and a book open together, before the storage layout is fixed. If the settings
+  don't fit beside a book, that is shown to the person and decided, not hidden.
 
 ### The storage
 

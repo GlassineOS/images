@@ -186,7 +186,7 @@ def contexts(export, keys, pulled):
             continue
         seen.add(t)
         if t in pulled:
-            flags += ['--build-context', f'{t}=docker-image://{pulled[t]}']
+            flags += ['--build-context', f'{keys[t].get("stage", t)}=docker-image://{pulled[t]}']
         else:
             todo += keys[t]['takes']
     return flags

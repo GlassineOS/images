@@ -32,8 +32,8 @@ on:
       - scripts/apk-stage.sh
       - targets/**
       - scripts/kernel*
-      - scripts/initramfs.sh
-      - scripts/bootimg.sh
+      - scripts/initramfs*.sh
+      - scripts/bootimg*.sh
       - scripts/boot-check
       - scripts/git-fetch.sh
       - scripts/device-files.c
@@ -52,8 +52,8 @@ on:
       - scripts/apk-stage.sh
       - targets/**
       - scripts/kernel*
-      - scripts/initramfs.sh
-      - scripts/bootimg.sh
+      - scripts/initramfs*.sh
+      - scripts/bootimg*.sh
       - scripts/boot-check
       - scripts/git-fetch.sh
       - scripts/device-files.c
@@ -106,7 +106,8 @@ jobs:
             # a compiled kernel's checks and the boot image's, for a target with them
             # (a PC's kernel is a distribution's package and has no boot image)
             if [ -z "$ex" ]; then
-              scripts/kernel-check "$m"
+              k=$(sed -n 's/^kernel=//p' "targets/$t/target")
+              scripts/kernel-check --arg "KERNEL=$k" "$m"
               scripts/boot-check "$m" "$t"
             fi
             # one release, one tree: the registry's release-<release>, if published

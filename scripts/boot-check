@@ -108,17 +108,23 @@ def main(out, device, extra=''):
     check(name == board.get('NAME', 'glassine')[:15], f'name {name!r} from board.conf')
     cmd = img[64:576].rstrip(b'\0').decode()
     check(cmd == f'{board["CMDLINE"]} glassine.img={rec.get("id")}', f'cmdline: {cmd}')
+    # a bootloader's limits, where the board names them
+    if board.get('CMDLINE_MAX'):
+        check(len(cmd) <= num('CMDLINE_MAX'), f'cmdline {len(cmd)} characters <= CMDLINE_MAX')
+    if board.get('CMDLINE_MAX_WORDS'):
+        check(len(cmd.split()) <= num('CMDLINE_MAX_WORDS'), f'cmdline {len(cmd.split())} words <= CMDLINE_MAX_WORDS')
     if not extra:
         check('glassine.devmode' not in cmd, 'no glassine.devmode on the command line (no CMDLINE_EXTRA)')
 
     rel = rec.get('kernel', '')
-    image_gz = read(os.path.join(out, 'modules', rel, 'Image.gz'))
+    image_name = record(os.path.join(out, 'modules', rel, 'kernel.manifest')).get('image') or 'Image.gz'
+    image_gz = read(os.path.join(out, 'modules', rel, image_name))
     dtb = read(os.path.join(out, 'boot', 'dtb', rec.get('dtb', '') + '.dtb'))
     initramfs = read(os.path.join(out, 'boot', 'initramfs', rec.get('initramfs', '') + '.cpio.gz'))
     up = lambda n: (n + ps - 1) // ps * ps
     kernel = img[ps:ps + ksz]
     ramdisk = img[ps + up(ksz):ps + up(ksz) + rsz]
-    check(kernel == image_gz + dtb, f'kernel = {rel}/Image.gz + {rec.get("dtb")}.dtb')
+    check(kernel == image_gz + dtb, f'kernel = {rel}/{image_name} + {rec.get("dtb")}.dtb')
     pad = initramfs + b'\0' * (-len(initramfs) % 4)
     check(ramdisk.startswith(pad), f'ramdisk starts with {rec.get("initramfs")}.cpio.gz')
     check(ramdisk[len(pad):] == newc([('etc', 0o40755, b''), ('etc/glassine-boot', 0o40755, b''),
