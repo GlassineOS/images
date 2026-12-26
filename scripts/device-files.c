@@ -21,6 +21,15 @@
  *   - a signed Qualcomm image: an ELF with a hash segment, a program header whose
  *     flags carry the segment type 2 in bits 24-26, as signed modem, DSP, Wi-Fi and
  *     GPU zap images have (whole or split: the .mdt holds the headers).
+ * The unit data of a reader with an i.MX e-paper controller (the Tolino Vision 3 HD,
+ * spec 006, FR-007), by contents:
+ *   - its waveform as the board keeps it in the eMMC: the header ff f5 af ff 78 56 34 12;
+ *   - its hardware configuration block, "HW CONFIG " at the start;
+ *   - a device tree (FDT) with a node whose regulator-name is "vcom" and that sets a
+ *     voltage: the panel's VCOM is one unit's own, and a published tree names none;
+ * and by name *.panel.json (a unit's panel voltage and waveform size, as the bootstrap
+ * tools write it) and epdc*.fw (the controller's waveform firmware). A copy of the whole
+ * disk is not recognized.
  * By name, for the pieces of split images that carry no headers: *.mdt, *.mbn,
  * *.bNN next to an .mdt of the same stem, *.wbf: the suffixes in any case, the .mdt
  * beside a .bNN in lower or upper case (.B02 next to .MDT).
@@ -93,6 +102,47 @@ static int is_qcom_signed(FILE *f, const unsigned char *h, size_t n)
     return 0;
 }
 
+static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+
+#define FDT_MAX (4u << 20)
+#define FDT_DEPTH 64
+
+/* a device tree with a regulator named vcom that sets a voltage */
+static int sets_vcom(const unsigned char *d, size_t n)
+{
+    if (n < 40 || be32(d) != 0xd00dfeed) return 0;
+    size_t pos = be32(d + 8), strings = be32(d + 12);
+    unsigned char named[FDT_DEPTH] = {0}, volts[FDT_DEPTH] = {0};
+    int depth = -1;
+    while (pos + 4 <= n) {
+        uint32_t token = be32(d + pos);
+        pos += 4;
+        if (token == 1) {                       /* begin node: its name, padded to 4 */
+            if (++depth >= FDT_DEPTH) return 0;
+            named[depth] = volts[depth] = 0;
+            const unsigned char *end = memchr(d + pos, 0, n - pos);
+            if (!end) return 0;
+            pos = ((size_t)(end - d) + 4) & ~(size_t)3;
+        } else if (token == 2) {                /* end node */
+            if (depth < 0) return 0;
+            if (named[depth] && volts[depth]) return 1;
+            depth--;
+        } else if (token == 3) {                /* property: length, name offset, value */
+            if (pos + 8 > n || depth < 0) return 0;
+            size_t len = be32(d + pos), name = strings + be32(d + pos + 4);
+            pos += 8;
+            if (len > n - pos || name >= n || !memchr(d + name, 0, n - name)) return 0;
+            const char *s = (const char *)d + name;
+            if (!strcmp(s, "regulator-name") && len == 5 && !memcmp(d + pos, "vcom", 5)) named[depth] = 1;
+            if (!strcmp(s, "regulator-min-microvolt") || !strcmp(s, "regulator-max-microvolt")) volts[depth] = 1;
+            pos = (pos + len + 3) & ~(size_t)3;
+        } else if (token != 4) {
+            return 0;                           /* 9: the end */
+        }
+    }
+    return 0;
+}
+
 static int has_suffix(const char *s, const char *suf)
 {
     size_t a = strlen(s), b = strlen(suf);
@@ -130,9 +180,11 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
     }
     const char *base = path + ftw->base;
     if (has_suffix(base, ".wbf")) { report(path, "a waveform file name (.wbf)", link); return 0; }
+    if (has_suffix(base, ".panel.json")) { report(path, "a unit's panel values (.panel.json)", link); return 0; }
+    if (!strncasecmp(base, "epdc", 4) && has_suffix(base, ".fw")) { report(path, "a waveform firmware name (epdc*.fw)", link); return 0; }
     if (has_suffix(base, ".mdt") || has_suffix(base, ".mbn")) { report(path, "a firmware image name (.mdt/.mbn)", link); return 0; }
     if (is_split_segment(path)) { report(path, "a segment of a split firmware image (next to its .mdt)", link); return 0; }
-    if (link || st->st_size < 52) return 0;
+    if (link || st->st_size < 10) return 0;
     FILE *f = fopen(path, "rb");
     if (!f) { unread(path, strerror(errno)); return 0; }
     unsigned char h[64];
@@ -142,7 +194,16 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
         fclose(f);
         return 0;
     }
-    if (is_wbf(h, n, st->st_size)) report(path, "an E Ink waveform (WBF header)", 0);
+    if (n >= 8 && !memcmp(h, "\xff\xf5\xaf\xff\x78\x56\x34\x12", 8)) report(path, "a waveform as the board keeps it", 0);
+    else if (n >= 10 && !memcmp(h, "HW CONFIG ", 10)) report(path, "a unit's hardware configuration block", 0);
+    else if (n >= 40 && be32(h) == 0xd00dfeed && st->st_size <= (off_t)FDT_MAX) {
+        unsigned char *d = malloc(st->st_size);
+        rewind(f);
+        if (!d || fread(d, 1, st->st_size, f) != (size_t)st->st_size) unread(path, "can't read the device tree");
+        else if (sets_vcom(d, st->st_size)) report(path, "a device tree that sets the panel's VCOM", 0);
+        free(d);
+    }
+    else if (is_wbf(h, n, st->st_size)) report(path, "an E Ink waveform (WBF header)", 0);
     else if (is_qcom_signed(f, h, n)) report(path, "a signed Qualcomm image (ELF hash segment)", 0);
     fclose(f);
     return 0;
