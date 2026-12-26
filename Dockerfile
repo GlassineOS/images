@@ -232,31 +232,40 @@ RUN --mount=type=bind,source=stages/alpine,target=/run/stage \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
 
-# What every GlassineOS system has, whatever its display or device.
-FROM alpine AS glassine-common
+# What every GlassineOS system has, desktop or Reader: the system, deployments, updates
+# and the network (stages/glassine-base). The Reader builds on this stage; the desktop's
+# own common stage below installs the same list with its own in one transaction.
+FROM alpine AS glassine-base
 ARG LOCK=check
-RUN --mount=type=bind,source=stages/glassine-common,target=/run/stage \
+RUN --mount=type=bind,source=stages/glassine-base,target=/run/stage \
     --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
-# A base boots as a deployment (GlassineOS/boot's docs/boot.md, "Deployments layout"):
-# its `/` is a read-only bind of the deployment's overlay, and OpenRC remounts `/`
-# read-write unless fstab says otherwise. `bind,ro` keeps that bind read-only and leaves
-# the read-write binds below it (/etc, /var) alone. alpine-baselayout owns the file (a
-# protected configuration file, so apk never replaces it), hence a RUN, not rootfs/.
-# /tmp is a tmpfs: `/` is read-only, and only /etc, /var, /usr/local and /opt are bound
-# writable, so without it nothing could write a temporary file.
-RUN printf '%s\n' 'overlay / overlay bind,ro 0 0' 'tmpfs /tmp tmpfs nosuid,nodev,mode=1777 0 0' > /etc/fstab
-# OpenRC starts and stops services in parallel: on the Note Air a restart reaches the
-# new system's shell ~10 s sooner and a cold start ~6.5 s sooner than one by one, with
-# the same services up. openrc owns the file (protected), hence a RUN; fails if the
-# setting is not where openrc's rc.conf keeps it.
-RUN sed -i 's/^#rc_parallel="NO"$/rc_parallel="YES"/' /etc/rc.conf && grep -qx 'rc_parallel="YES"' /etc/rc.conf
-# busybox-openrc's klogd service runs as the account klogd. busybox 1.37.0-r32 (Alpine,
-# 2026-12-01) makes it itself; r31 and before did not, so make it only where it's missing
-# (the same system account either way: -S, no home, nologin, group klogd)
-RUN getent group klogd >/dev/null || addgroup -S klogd; \
-    getent passwd klogd >/dev/null || adduser -S -D -H -h /dev/null -s /sbin/nologin -G klogd -g klogd klogd
+# dbus's launch helper (the package dbus-daemon-launch-helper) is setuid root for the group
+# messagebus. apk looks that group up while it unpacks, and in this smaller transaction it
+# can do so before dbus's own script has made the group: the file is then group root and
+# the system bus can't start services (scripts/validate.sh checks). Unpacked again, it gets
+# the group.
+RUN --mount=type=cache,target=/var/cache/apk,sharing=locked \
+    [ "$(stat -c %G /usr/libexec/dbus-daemon-launch-helper)" = messagebus ] \
+    || apk fix -q --cache-dir /var/cache/apk dbus-daemon-launch-helper
+RUN --mount=type=bind,source=scripts/system-config.sh,target=/run/system-config.sh \
+    sh /run/system-config.sh
+COPY stages/glassine-base/rootfs/ /
+
+# What every desktop system has, whatever its display or device.
+FROM alpine AS glassine-common
+ARG LOCK=check
+RUN --mount=type=bind,source=stages/glassine-base,target=/run/base \
+    --mount=type=bind,source=stages/glassine-common,target=/run/common \
+    --mount=type=tmpfs,target=/run/stage \
+    --mount=type=bind,source=scripts/common-stage.sh,target=/run/common-stage.sh \
+    --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
+    --mount=type=cache,target=/var/cache/apk,sharing=locked \
+    LOCK=$LOCK sh /run/common-stage.sh
+RUN --mount=type=bind,source=scripts/system-config.sh,target=/run/system-config.sh \
+    sh /run/system-config.sh
+COPY stages/glassine-base/rootfs/ /
 COPY stages/glassine-common/rootfs/ /
 
 # The desktop on any display: compositor, shell, Home, keyboard, settings, first-run setup,

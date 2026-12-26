@@ -45,6 +45,10 @@ if [ -r "$b" ] && [ "$( (. "$b" >/dev/null 2>&1; printf %s "${BOOT_FORM:-}") )" 
 	[ -s /usr/share/glassine/loader/loader.efi ] \
 		|| no "$b: BOOT_FORM=raw, but the tree carries no loader (/usr/share/glassine/loader/loader.efi)"
 fi
+# dbus starts system services through a helper that is setuid root for its own group:
+# with another group the bus can't start them (the glassine-base stage, Dockerfile)
+h=/usr/libexec/dbus-daemon-launch-helper
+[ ! -e "$h" ] || [ "$(stat -c %G "$h")" = messagebus ] || no "$h: group $(stat -c %G "$h"), not messagebus"
 # kernel modules and firmware updates come with the kernel, outside the base
 for d in /lib/modules /lib/firmware/updates; do
 	[ -z "$(ls -A "$d" 2>/dev/null)" ] || no "$d isn't empty"

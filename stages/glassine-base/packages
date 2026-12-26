@@ -1,0 +1,34 @@
+# What every GlassineOS system needs, the desktop's and the Reader's alike: the system,
+# deployments, updates, reboot and the network (spec 006, FR-003). What only the desktop
+# systems need is glassine-common's. Applications are not here: people install them as
+# live packages. Our components' own dependencies come with their packages, so they
+# aren't listed either.
+
+# system
+alpine-base
+tzdata
+eudev
+dbus
+polkit
+
+# deployments: read-only bases, tried updates, reset (GlassineOS/boot)
+glassine-deploy
+btrfs-progs
+zstd
+
+# system updates (GlassineOS/boot spec 014, glassine-deploy update): the channel is JSON
+# (jq), signed with minisign, downloaded with curl; the metered-network check is nmcli
+# (networkmanager-cli, below)
+jq
+minisign
+curl
+
+# reboot with a reason (recovery, bootloader) after a clean shutdown (GlassineOS/boot)
+glassine-reboot
+
+# network
+networkmanager
+networkmanager-wifi
+networkmanager-cli
+networkmanager-openrc
+wpa_supplicant
