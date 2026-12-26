@@ -161,8 +161,8 @@ def live_layer(a, w, base_id, pool_img):
         before = versions()
         lock = [x.strip() for x in a.live_lock.read_text().splitlines() if x.strip() and not x.startswith('#')]
         # the window, and the desktop session's newest shell until the base carries the one with
-        # the live session's switch (shell spec 017)
-        pkgs = lock or ['glassine-installer-window', 'glassine-shell']
+        # the live session's switch (shell spec 017); pciutils: the live session's hardware listing (#140)
+        pkgs = lock or ['glassine-installer-window', 'glassine-shell', 'pciutils']
         say(f'live layer: apk add {len(pkgs)} package(s){" (locked)" if lock else " (newest: no lock yet)"}')
         extra = ['--repository', '/extra', '--allow-untrusted'] if a.extra_repo else []
         if a.extra_repo:
