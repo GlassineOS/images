@@ -80,7 +80,7 @@ def run_shown(cmd, timeout):
 
 
 # a target file's arch as the platform names it (linux/<arch>)
-ARCHES = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64'}
+ARCHES = {'x86_64': 'amd64', 'amd64': 'amd64', 'aarch64': 'arm64', 'arm64': 'arm64', 'armv7': 'arm/v7'}
 
 
 def target_rec(target):
@@ -113,7 +113,7 @@ def cache_arch(target):
     """The layer cache's architecture suffix: none for arm64 (the first target's names
     stay), -<arch> for any other, so two architectures don't evict each other's cache."""
     a = target_arch(target)
-    return '' if a == 'arm64' else a
+    return '' if a == 'arm64' else a.replace('arm/', 'arm')
 
 
 def parse(argv, npos, flags=(), values=()):
@@ -181,7 +181,7 @@ def build_cmd(target, arch, o, export, extra=()):
         cmd += ['--build-arg', f'KERNEL={k}']
     for k, v in o['args'].items():
         cmd += ['--build-arg', f'{k}={v}']
-    return cmd + list(extra) + ['--target', export]
+    return cmd + list(extra) + ['--target', glassine_pins.export_stage(DOCKERFILE, export, arch)]
 
 
 def cmd_keys(argv):

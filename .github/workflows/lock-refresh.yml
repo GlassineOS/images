@@ -1,5 +1,6 @@
 # Refreshes the stage locks every day, each architecture on a native runner of its own
-# (scripts/lock.sh: arm64's lock files, and x86-64's lock.x86_64 with --arch x86_64), and
+# (scripts/lock.sh: arm64's lock files, x86-64's lock.x86_64 with --arch x86_64 and 32-bit
+# ARM's lock.armv7 with --arch armv7, on the arm64 runner), and
 # opens or updates one pull request with what changed: on Mondays for any change, on
 # any day when a change brings a fix listed in Alpine's security database or when a
 # version the current locks name is no longer offered (builds fail until it merges).
@@ -68,6 +69,14 @@ jobs:
           for d in stages/*/; do if [ -f "$d/lock.x86_64" ]; then cp "$d/lock.x86_64" "/tmp/locks/x86_64/old/$(basename "$d")"; fi; done
           scripts/lock.sh
           for d in stages/*/; do if [ -f "$d/lock" ]; then cp "$d/lock" "/tmp/locks/aarch64/new/$(basename "$d")"; fi; done
+      - uses: docker/setup-qemu-action@v4
+      - name: Refresh the armv7 locks
+        run: |
+          # each architecture on its own: this moves no aarch64 or x86_64 version
+          mkdir -p /tmp/locks/armv7/old /tmp/locks/armv7/new
+          for d in stages/*/; do if [ -f "$d/lock.armv7" ]; then cp "$d/lock.armv7" "/tmp/locks/armv7/old/$(basename "$d")"; fi; done
+          scripts/lock.sh --arch armv7
+          for d in stages/*/; do if [ -f "$d/lock.armv7" ]; then cp "$d/lock.armv7" "/tmp/locks/armv7/new/$(basename "$d")"; fi; done
       - uses: actions/download-artifact@v8
         if: needs.refresh-x86_64.result == 'success'
         with:
@@ -92,13 +101,14 @@ jobs:
         run: |
           for d in stages/*/; do if [ -f "$d/lock.x86_64" ]; then cp "$d/lock.x86_64" "/tmp/locks/x86_64/new/$(basename "$d")"; fi; done
           # x86-64's diff only after its refresh succeeded: it reads our x86_64 index too
-          a_list=aarch64; [ "$X86" != success ] || a_list="aarch64 x86_64"
+          a_list="aarch64 armv7"; [ "$X86" != success ] || a_list="aarch64 armv7 x86_64"
           for a in $a_list; do
             docker run --rm -e ARCH=$a -v /tmp/locks/$a:/l -v "$PWD/scripts:/s:ro" alpine:3.24 \
               sh -c 'apk add -q jq && sh /s/lock-diff.sh /l/old /l/new /l/kind' > /tmp/locks/$a/body.md
           done
           {
             echo "### arm64"; echo; cat /tmp/locks/aarch64/body.md; echo
+            echo "### armv7"; echo; cat /tmp/locks/armv7/body.md; echo
             echo "### x86-64"; echo
             if [ "$X86" = success ]; then cat /tmp/locks/x86_64/body.md
             else echo "**Not refreshed**: the x86-64 refresh failed (job result: $X86); its locks are unchanged."; fi
@@ -106,7 +116,7 @@ jobs:
           # the more urgent kind of the two: security, then gone, then routine
           kind=routine
           for k in gone security; do
-            grep -qx $k /tmp/locks/aarch64/kind /tmp/locks/x86_64/kind 2>/dev/null && kind=$k
+            grep -qx $k /tmp/locks/aarch64/kind /tmp/locks/armv7/kind /tmp/locks/x86_64/kind 2>/dev/null && kind=$k
           done
           echo $kind > /tmp/locks/kind
           cat /tmp/locks/body.md >> "$GITHUB_STEP_SUMMARY"

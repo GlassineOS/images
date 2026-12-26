@@ -4,6 +4,7 @@
 # The root file system of a GlassineOS base, as a chain of stages (GlassineOS/hub#8):
 #
 #   alpine → glassine-common → desktop → eink → device-<name> → finish → validation → base-export
+#   alpine → glassine-base → reader → device-<name> → finish → …                  (32-bit ARM)
 #
 # Each stage installs exactly the versions stages/<stage>/lock names, then compares the
 # whole installed set with the lock and fails if they differ or if a locked version is
@@ -50,7 +51,14 @@ ARG LINUX_SDM660=086adc7428c4f415ab2931e8f4e92dc195e8a561
 # branch: glassine/sdm660-7.3
 ARG DTB_COMMIT=65b3a2a0824765198d098daab89c5e7bd38d82b7
 ARG KERNEL=sdm660
+# The 32-bit ARM kernel of kernel-imx6sl, and its device trees (no tree commit of their
+# own yet)
+# branch: glassine/imx6sl-7.1
+ARG LINUX_IMX6SL=2b412f78ea20313dc99fd43e8ac03005f0f7a11c
 ARG LINUX_FIRMWARE=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20250509
+# the radio rules (32-bit ARM's kernel; a PC's come with its firmware packages)
+ARG WIRELESS_REGDB=https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git/plain
+ARG WIRELESS_REGDB_TAG=master-2025-10-07
 # the license texts of the PC kernel's linux-firmware packages: upstream's repository at
 # the tag of the packages' version (kernel-package.sh fails when the two differ) and that
 # tag's commit, and the two Raspberry Pi sources Alpine adds to brcm/ and cypress/, at
@@ -64,6 +72,9 @@ ARG RPI_FIRMWARE_NONFREE=https://raw.githubusercontent.com/RPi-Distro/firmware-n
 ARG BOOT=https://github.com/GlassineOS/boot
 # branch: main
 ARG BOOT_COMMIT=6d88d60225f086d70d39244ae58fca505585ca65
+# the same for 32-bit ARM, a pin of its own: moving it moves no other device's images
+# branch: main
+ARG BOOT_COMMIT_ARMV7=50b28cd4af27578a9d4e5f59a8b66bf1bc80ea9a
 # GlassineOS/installer: the device descriptions, for what a device stage derives from its
 # own (the UEFI PC's keep_updates; a device with a package derives in the package). The
 # same commit as scripts/test-pc-release-qemu.installer (the installer the PC release is
@@ -174,6 +185,70 @@ RUN --mount=type=bind,source=scripts/kernel-package.sh,target=/run/kernel-packag
     if [ "$LOCK" = refresh ]; then mkdir -p /out; \
     else FIRMWARE_TAG=$LINUX_FIRMWARE_TAG sh /run/kernel-package.sh linux-stable /boot/vmlinuz-stable; fi
 
+# ---------------------------------------------------------------------------------------
+# 32-bit ARM (targets whose arch is armv7). The same registry exports under the same
+# names; where the stage differs from the arm64 one it is <export>-armv7, which
+# scripts/glassine_pins.py picks by the target's architecture (export_stage):
+#
+#   linux-imx6sl-src + firmware-imx6sl → kernel-imx6sl → kernel-export (KERNEL=imx6sl)
+#   linux-imx6sl-src → dtb-armv7 → dtb-export-armv7
+#   initramfs-armv7 → initramfs-export-armv7
+#   kernel-export + dtb-export-armv7 + initramfs-export-armv7 → boot-armv7 → boot-export-armv7
+FROM --platform=linux/amd64 ${KERNEL_BUILD_IMAGE}@${KERNEL_BUILD_DIGEST} AS linux-imx6sl-src
+ARG LINUX LINUX_IMX6SL
+RUN --mount=type=bind,source=scripts/git-fetch.sh,target=/run/git-fetch.sh \
+    --mount=type=cache,id=glassine-src-linux,target=/cache/git,sharing=locked \
+    sh /run/git-fetch.sh linux-imx6sl-src "$LINUX" "$LINUX_IMX6SL" /src/linux /cache/git
+WORKDIR /src/linux
+
+# The kernel-build image has no 32-bit ARM compiler. It comes from Debian at the snapshot
+# the builder image itself was made from, so it matches the image's gcc and two builds
+# install the same one (the compiler and linker versions are in .config, so in cfg6).
+# GlassineOS/builders should take it over.
+FROM --platform=linux/amd64 ${KERNEL_BUILD_IMAGE}@${KERNEL_BUILD_DIGEST} AS kernel-build-armv7
+ARG ARM_SNAPSHOT=20261104T212339Z
+RUN printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuites: trixie\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\nCheck-Valid-Until: no\n' \
+        "$ARM_SNAPSHOT" > /etc/apt/sources.list.d/debian.sources \
+    && n=1 && until apt-get -q update -o Acquire::Retries=3 \
+        && apt-get -q install -y -o Acquire::Retries=3 --no-install-recommends gcc-arm-linux-gnueabihf; do \
+        [ "$n" -lt 4 ] || exit 1; sleep $((15 * n)); n=$((n + 1)); done \
+    && rm -rf /var/lib/apt/lists/*
+
+# Firmware the imx6sl kernel needs, from linux-firmware (redistributable; never vendor
+# files) and wireless-regdb: the BCM43362's, under the names its driver asks for, and the
+# radio rules. The board settings are the ones linux-firmware gives the Tolino Shine 2 HD;
+# the Vision 3 HD's own differ in four values (antenna gain, a detection threshold, spur
+# avoidance, an id). Networks were found with them on the device on 2026-12-26; range and
+# speed weren't measured. The panel controller's waveform belongs to the unit: not here.
+FROM scratch AS firmware-imx6sl
+ARG LINUX_FIRMWARE WIRELESS_REGDB WIRELESS_REGDB_TAG
+ADD --checksum=sha256:24e9c2eb18628f855e8d9453cdef2cf66ba06ee0dcfa9c664adce144e7ca2c5f \
+    ${LINUX_FIRMWARE}/cypress/cyfmac43362-sdio.bin /brcm/brcmfmac43362-sdio.bin
+ADD --checksum=sha256:e23ece8361347bddf9cd1045df570ce35b9aaa2427508814a1547bd145911944 \
+    ${LINUX_FIRMWARE}/brcm/brcmfmac43362-sdio.WC121.txt /brcm/brcmfmac43362-sdio.kobo,tolino-vision3hd.txt
+ADD --checksum=sha256:ae0db6cc4db33941148df0f67de53e76a77b1b5a46b3165edb7040aa2750015f \
+    ${LINUX_FIRMWARE}/LICENCE.cypress /LICENCE.cypress
+ADD --checksum=sha256:b16056fc91b82a0e3e8de8f86c2dac98201aa9dc3cbd33e8d38f1b087fcec30d \
+    ${LINUX_FIRMWARE}/LICENCE.broadcom_bcm43xx /LICENCE.broadcom_bcm43xx
+ADD --checksum=sha256:5560f4f0fdac7d1bb2adf8d4d083f39e3bee5ba55192feadadc091df55a813eb \
+    ${WIRELESS_REGDB}/regulatory.db?h=${WIRELESS_REGDB_TAG} /regulatory.db
+ADD --checksum=sha256:5dd27969661bed1e021ce435f535a53f201705bda14c2dba0db6353d1cdc6fff \
+    ${WIRELESS_REGDB}/regulatory.db.p7s?h=${WIRELESS_REGDB_TAG} /regulatory.db.p7s
+ADD --checksum=sha256:678b0df753c86198fc496d1f1033429bbd57f101472132ee7eaaf9f5e0a7fae1 \
+    ${WIRELESS_REGDB}/LICENSE?h=${WIRELESS_REGDB_TAG} /LICENSE.wireless-regdb
+
+FROM kernel-build-armv7 AS kernel-imx6sl
+ARG KERNEL_BUILD_IMAGE KERNEL_BUILD_DIGEST LINUX LINUX_IMX6SL
+ARG KCACHE=kernel-imx6sl
+ARG JOBS
+RUN --mount=type=bind,from=linux-imx6sl-src,source=/src/linux,target=/src/linux \
+    --mount=type=bind,source=stages/kernel-imx6sl,target=/run/stage \
+    --mount=type=bind,from=firmware-imx6sl,target=/run/firmware \
+    --mount=type=bind,source=scripts/kernel-features,target=/run/features \
+    --mount=type=bind,source=scripts/kernel-arm.sh,target=/run/kernel-arm.sh \
+    --mount=type=cache,id=${KCACHE}-${KERNEL_BUILD_DIGEST},target=/cache,sharing=locked \
+    REPO=$LINUX COMMIT=$LINUX_IMX6SL BUILDER=$KERNEL_BUILD_IMAGE@$KERNEL_BUILD_DIGEST JOBS=$JOBS sh /run/kernel-arm.sh build
+
 FROM kernel-${KERNEL} AS kernel
 FROM scratch AS kernel-export
 COPY --from=kernel /out/ /
@@ -220,6 +295,22 @@ RUN --mount=type=bind,from=dtb-src,source=/src/linux,target=/src/linux \
 FROM scratch AS dtb-export
 COPY --from=dtb /out/ /
 # ---------------------------------------------------------------------------------------
+# 32-bit ARM's device tree and its export (the kernel's stages are above, before
+# `kernel`, which names them).
+# The device's tree as the source has it: the screen off and no VCOM voltage. A unit's own
+# value is put in on the unit, never here.
+FROM kernel-build-armv7 AS dtb-armv7
+ARG LINUX LINUX_IMX6SL DEVICE KERNEL JOBS
+RUN --mount=type=bind,from=linux-imx6sl-src,source=/src/linux,target=/src/linux \
+    --mount=type=bind,source=stages/kernel-${KERNEL},target=/run/stage \
+    --mount=type=bind,source=targets/${DEVICE}/target,target=/run/target/target \
+    --mount=type=bind,source=scripts/kernel-arm.sh,target=/run/kernel-arm.sh \
+    REPO=$LINUX COMMIT=$LINUX_IMX6SL DEVICE=$DEVICE JOBS=$JOBS sh /run/kernel-arm.sh dtb
+
+FROM scratch AS dtb-export-armv7
+COPY --from=dtb-armv7 /out/ /
+
+# ---------------------------------------------------------------------------------------
 
 # Alpine, its repositories, and ours (the key, the line, then glassine-keys, which owns
 # both from here on and moves them along on an Alpine release change).
@@ -232,31 +323,40 @@ RUN --mount=type=bind,source=stages/alpine,target=/run/stage \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
 
-# What every GlassineOS system has, whatever its display or device.
-FROM alpine AS glassine-common
+# What every GlassineOS system has, desktop or Reader: the system, deployments, updates
+# and the network (stages/glassine-base). The Reader builds on this stage; the desktop's
+# own common stage below installs the same list with its own in one transaction.
+FROM alpine AS glassine-base
 ARG LOCK=check
-RUN --mount=type=bind,source=stages/glassine-common,target=/run/stage \
+RUN --mount=type=bind,source=stages/glassine-base,target=/run/stage \
     --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
-# A base boots as a deployment (GlassineOS/boot's docs/boot.md, "Deployments layout"):
-# its `/` is a read-only bind of the deployment's overlay, and OpenRC remounts `/`
-# read-write unless fstab says otherwise. `bind,ro` keeps that bind read-only and leaves
-# the read-write binds below it (/etc, /var) alone. alpine-baselayout owns the file (a
-# protected configuration file, so apk never replaces it), hence a RUN, not rootfs/.
-# /tmp is a tmpfs: `/` is read-only, and only /etc, /var, /usr/local and /opt are bound
-# writable, so without it nothing could write a temporary file.
-RUN printf '%s\n' 'overlay / overlay bind,ro 0 0' 'tmpfs /tmp tmpfs nosuid,nodev,mode=1777 0 0' > /etc/fstab
-# OpenRC starts and stops services in parallel: on the Note Air a restart reaches the
-# new system's shell ~10 s sooner and a cold start ~6.5 s sooner than one by one, with
-# the same services up. openrc owns the file (protected), hence a RUN; fails if the
-# setting is not where openrc's rc.conf keeps it.
-RUN sed -i 's/^#rc_parallel="NO"$/rc_parallel="YES"/' /etc/rc.conf && grep -qx 'rc_parallel="YES"' /etc/rc.conf
-# busybox-openrc's klogd service runs as the account klogd. busybox 1.37.0-r32 (Alpine,
-# 2026-12-01) makes it itself; r31 and before did not, so make it only where it's missing
-# (the same system account either way: -S, no home, nologin, group klogd)
-RUN getent group klogd >/dev/null || addgroup -S klogd; \
-    getent passwd klogd >/dev/null || adduser -S -D -H -h /dev/null -s /sbin/nologin -G klogd -g klogd klogd
+# dbus's launch helper (the package dbus-daemon-launch-helper) is setuid root for the group
+# messagebus. apk looks that group up while it unpacks, and in this smaller transaction it
+# can do so before dbus's own script has made the group: the file is then group root and
+# the system bus can't start services (scripts/validate.sh checks). Unpacked again, it gets
+# the group.
+RUN --mount=type=cache,target=/var/cache/apk,sharing=locked \
+    [ "$(stat -c %G /usr/libexec/dbus-daemon-launch-helper)" = messagebus ] \
+    || apk fix -q --cache-dir /var/cache/apk dbus-daemon-launch-helper
+RUN --mount=type=bind,source=scripts/system-config.sh,target=/run/system-config.sh \
+    sh /run/system-config.sh
+COPY stages/glassine-base/rootfs/ /
+
+# What every desktop system has, whatever its display or device.
+FROM alpine AS glassine-common
+ARG LOCK=check
+RUN --mount=type=bind,source=stages/glassine-base,target=/run/base \
+    --mount=type=bind,source=stages/glassine-common,target=/run/common \
+    --mount=type=tmpfs,target=/run/stage \
+    --mount=type=bind,source=scripts/common-stage.sh,target=/run/common-stage.sh \
+    --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
+    --mount=type=cache,target=/var/cache/apk,sharing=locked \
+    LOCK=$LOCK sh /run/common-stage.sh
+RUN --mount=type=bind,source=scripts/system-config.sh,target=/run/system-config.sh \
+    sh /run/system-config.sh
+COPY stages/glassine-base/rootfs/ /
 COPY stages/glassine-common/rootfs/ /
 
 # The desktop on any display: compositor, shell, Home, keyboard, settings, first-run setup,
@@ -354,6 +454,26 @@ RUN --mount=type=bind,from=installer-src,source=/src/installer/devices/uefi-pc.t
 # release names as its board role (the kernel set's board archive and command line)
 COPY --chmod=644 targets/uefi-pc/board.conf /etc/glassine-bootimg/board.conf
 
+# The Reader, for a small e-ink device (spec 006): on glassine-base, not on the desktop.
+FROM glassine-base AS reader
+ARG LOCK=check
+RUN --mount=type=bind,source=stages/reader,target=/run/stage \
+    --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
+    --mount=type=cache,target=/var/cache/apk,sharing=locked \
+    LOCK=$LOCK sh /run/apk-stage.sh
+
+# Tolino Vision 3 HD (i.MX6SL, --platform linux/arm/v7): on reader.
+FROM reader AS device-tolino-vision3hd
+ARG LOCK=check
+RUN --mount=type=bind,source=stages/device-tolino-vision3hd,target=/run/stage \
+    --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
+    --mount=type=cache,target=/var/cache/apk,sharing=locked \
+    LOCK=$LOCK sh /run/apk-stage.sh
+COPY stages/device-tolino-vision3hd/rootfs/ /
+# the board keys the booted system reads: the target's board.conf, the same file the
+# boot image carries
+COPY --chmod=644 targets/tolino-vision3hd/board.conf /etc/glassine-bootimg/board.conf
+
 # ---------------------------------------------------------------------------------------
 # The initramfs and the boot image (GlassineOS/boot's docs/kernel-artifacts.md):
 #
@@ -376,6 +496,13 @@ RUN --mount=type=bind,source=scripts/git-fetch.sh,target=/run/git-fetch.sh \
     && sh /run/git-fetch.sh boot-src "$BOOT" "$BOOT_COMMIT" /src/boot
 WORKDIR /src/boot
 
+FROM --platform=$BUILDPLATFORM ${ALPINE} AS boot-src-armv7
+ARG BOOT BOOT_COMMIT_ARMV7
+RUN --mount=type=bind,source=scripts/git-fetch.sh,target=/run/git-fetch.sh \
+    apk add -q --no-cache git \
+    && sh /run/git-fetch.sh boot-src-armv7 "$BOOT" "$BOOT_COMMIT_ARMV7" /src/boot
+WORKDIR /src/boot
+
 FROM alpine AS initramfs
 ARG LOCK=check
 RUN --mount=type=bind,source=stages/initramfs,target=/run/stage \
@@ -391,6 +518,24 @@ RUN --mount=type=bind,from=boot-src,source=/src/boot,target=/src/boot \
 
 FROM scratch AS initramfs-export
 COPY --from=initramfs /out/ /
+
+# 32-bit ARM's initramfs: the same script, its own pin and stages, so that a change for
+# one architecture moves no other's registry key (docs/registry.md). The tools come from
+# stages/initramfs, with its lock.armv7.
+FROM alpine AS initramfs-armv7
+ARG LOCK=check
+RUN --mount=type=bind,source=stages/initramfs,target=/run/stage \
+    --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
+    --mount=type=cache,target=/var/cache/apk,sharing=locked \
+    LOCK=$LOCK sh /run/apk-stage.sh
+ARG BOOT_COMMIT_ARMV7
+RUN --mount=type=bind,from=boot-src-armv7,source=/src/boot,target=/src/boot \
+    --mount=type=bind,source=scripts/kernel-features,target=/run/features \
+    --mount=type=bind,source=scripts/initramfs.sh,target=/run/initramfs.sh \
+    COMMIT=$BOOT_COMMIT_ARMV7 sh /run/initramfs.sh
+
+FROM scratch AS initramfs-export-armv7
+COPY --from=initramfs-armv7 /out/ /
 
 # One device's boot image and its select record (which kernel, device tree and initramfs
 # the device boots). Fails when the image doesn't fit the board's PART_SIZE, or the
@@ -412,6 +557,21 @@ RUN --mount=type=bind,from=kernel-export,source=/modules,target=/run/modules \
 
 FROM scratch AS boot-export
 COPY --from=boot /out/ /
+
+# boot-export for 32-bit ARM: the tree appended to the zImage, the initramfs as the
+# ramdisk (scripts/bootimg-armv7.sh).
+FROM --platform=linux/amd64 ${KERNEL_BUILD_IMAGE}@${KERNEL_BUILD_DIGEST} AS boot-armv7
+ARG DEVICE CMDLINE_EXTRA
+RUN --mount=type=bind,from=kernel-export,source=/modules,target=/run/modules \
+    --mount=type=bind,from=dtb-export-armv7,source=/boot/dtb,target=/run/dtb \
+    --mount=type=bind,from=initramfs-export-armv7,source=/boot/initramfs,target=/run/initramfs \
+    --mount=type=bind,from=boot-src-armv7,source=/src/boot,target=/src/boot \
+    --mount=type=bind,source=targets/${DEVICE},target=/run/target \
+    --mount=type=bind,source=scripts/bootimg-armv7.sh,target=/run/bootimg.sh \
+    DEVICE=$DEVICE CMDLINE_EXTRA="$CMDLINE_EXTRA" sh /run/bootimg.sh
+
+FROM scratch AS boot-export-armv7
+COPY --from=boot-armv7 /out/ /
 
 # ---------------------------------------------------------------------------------------
 # The RAM environment (docs/ramenv.md): what the installer writes to the recovery

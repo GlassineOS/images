@@ -10,7 +10,10 @@ holds them):
     platforms(dockerfile)              the constant platforms of FROM --platform=...
     stages(dockerfile)                 every FROM ... AS stage: its parent and the stages it reads
     chain(dockerfile, target, over)    the stage chain of a target's base, in build order
-    lock_file(arch)                    a stage's lock file for an architecture: lock, lock.x86_64
+    lock_file(arch)                    a stage's lock file for an architecture: lock, lock.x86_64, lock.armv7
+    export_stage(dockerfile, export, arch)  the stage that builds a registry export for arch
+    target_inputs(dockerfile, over, arch, exports)  the git inputs a target's build reads
+    stage_dir(name)                    the stages/ directory of a stage
     locked(names, stages_dir, arch)    the stages of names that have that lock file
     locks_digest(names, stages_dir, arch)   the base manifest's locks value
     export_keys(dockerfile, repo, over, arch)   each registry export's key (docs/registry.md)
@@ -67,16 +70,19 @@ def _text(dockerfile):
 
 def pins(dockerfile, over=None):
     """ARG defaults (with overrides, applied before ${X} in a default is expanded, as
-    docker does) and ADD --checksum lines from the Dockerfile."""
+    docker does), and the files the kernel in effect (KERNEL) carries as firmware:
+    {name: sha256} from the ADD --checksum lines of its stage firmware-<KERNEL>."""
     text = _text(dockerfile)
     args = dict(re.findall(r'^ARG (\w+)=(\S+)', text, re.M))
     args.update(over or {})
     for k, v in list(args.items()):     # one level of ${X} in a default
         args[k] = re.sub(r'\$\{(\w+)\}', lambda m: args.get(m.group(1), m.group(0)), v)
     args['KERNEL_BUILD'] = f"{args.get('KERNEL_BUILD_IMAGE', '')}@{args.get('KERNEL_BUILD_DIGEST', '')}"
-    fw = {}
-    for csum, dest in re.findall(r'^ADD --checksum=sha256:([0-9a-f]{64})\s+\$\{LINUX_FIRMWARE\}\S*\s+(\S+)', text, re.M):
-        fw[dest.lstrip('/')] = csum
+    fw, stage = {}, f"firmware-{args.get('KERNEL', '')}"
+    for line in stage_lines(dockerfile).get(stage, []):
+        m = re.match(r'ADD --checksum=sha256:([0-9a-f]{64})\s+\$\{\w+\}\S*\s+(\S+)', line)
+        if m:
+            fw[m.group(2).lstrip('/')] = m.group(1)
     return args, fw
 
 
@@ -256,7 +262,8 @@ def reachable(dockerfile, roots, over=None, stop=()):
 
 # a target's arch (targets/<target>/target) -> its stages' lock file (scripts/apk-stage.sh:
 # lock for aarch64, lock.<apk arch> for any other)
-LOCK_FILES = {'arm64': 'lock', 'aarch64': 'lock', 'x86_64': 'lock.x86_64', 'amd64': 'lock.x86_64'}
+LOCK_FILES = {'arm64': 'lock', 'aarch64': 'lock', 'x86_64': 'lock.x86_64', 'amd64': 'lock.x86_64',
+              'armv7': 'lock.armv7', 'arm/v7': 'lock.armv7'}
 
 
 def lock_file(arch='arm64'):
@@ -266,9 +273,41 @@ def lock_file(arch='arm64'):
     return LOCK_FILES[arch]
 
 
+def is_armv7(arch):
+    return lock_file(arch) == 'lock.armv7'
+
+
+def export_stage(dockerfile, export, arch='arm64'):
+    """The stage that builds a registry export (or base-export) for arch: <export>-armv7
+    where a 32-bit ARM target has a stage of its own, else the export's name."""
+    name = f'{export}-armv7'
+    return name if is_armv7(arch) and name in stage_lines(dockerfile) else export
+
+
+def target_inputs(dockerfile, over=None, arch='arm64', exports=None):
+    """The git inputs ({commit ARG: branch}, branches()'s order) of the stages a target's
+    base and exports are built from: a build records and asks for no other's. A pin that no
+    stage at all names stays (there is no telling whose it is)."""
+    exports = list(REGISTRY_EXPORTS if exports is None else exports)
+    lines = stage_lines(dockerfile)
+    roots = [BASE_STAGE] + [export_stage(dockerfile, e, arch) for e in exports]
+    names = set()
+    for n in reachable(dockerfile, roots, over):
+        for line in lines.get(n, []):
+            names.update(_arg_names(line))
+    named = {a for body in lines.values() for line in body for a in _arg_names(line)}
+    return {i: b for i, b in branches(dockerfile).items() if i in names or i not in named}
+
+
+def stage_dir(name):
+    """The directory of stages/ a stage's packages and locks are in: a <stage>-armv7
+    stage installs <stage>'s."""
+    return name.removesuffix('-armv7')
+
+
 def locked(names, stages_dir, arch='arm64'):
     """The stages of names (order kept) that have arch's lock file."""
-    return [n for n in names if os.path.isfile(os.path.join(stages_dir, n, lock_file(arch)))]
+    return [n for n in names if os.path.isfile(os.path.join(stages_dir, stage_dir(n), lock_file(arch)))]
 
 
 def locks_digest(names, stages_dir, arch='arm64'):
@@ -276,7 +315,7 @@ def locks_digest(names, stages_dir, arch='arm64'):
     order), the stage's name, a newline and its lock file's bytes (arch's)."""
     h = hashlib.sha256()
     for n in names:
-        h.update(n.encode() + b'\n' + read(os.path.join(stages_dir, n, lock_file(arch))))
+        h.update(n.encode() + b'\n' + read(os.path.join(stages_dir, stage_dir(n), lock_file(arch))))
     return h.hexdigest()
 
 
@@ -337,7 +376,7 @@ def _context_paths(line, args):
     return paths
 
 
-def _file_entries(repo, rel):
+def _file_entries(repo, rel, skip=()):
     """One line per regular file or symlink at or under rel (relative to repo): its
     path, x when the owner may execute it (the mode git keeps; the other bits follow
     the computer's umask), and its sha256, or the link's target. Directories add
@@ -359,6 +398,8 @@ def _file_entries(repo, rel):
     out = []
     for p in found:
         r = os.path.relpath(p, repo)
+        if os.path.basename(r) in skip:
+            continue
         if os.path.islink(p):
             out.append((r, f'{r} -> {os.readlink(p)}'))
         else:
@@ -384,7 +425,9 @@ def export_keys(dockerfile, repo, over=None, arch='arm64', exports=None):
       in.<export>=<key>          the key of each registry export it takes in
     args: every build argument its own stages declare or name in FROM (also those left
     out of the key); inputs: the git inputs (commit arguments) in the key; fetches: the git inputs
-    building the export here fetches (also those left out of its key). exports: the
+    building the export here fetches (also those left out of its key); stage: the stage
+    that builds it for arch (export_stage). lock.armv7 files are left out of the other
+    architectures' keys. exports: the
     exports to key (default REGISTRY_EXPORTS; a target may have fewer, see
     scripts/registry)."""
     over = dict(over or {})
@@ -393,19 +436,26 @@ def export_keys(dockerfile, repo, over=None, arch='arm64', exports=None):
     lines = stage_lines(dockerfile)
     gits = branches(dockerfile)
     out = {}
+    # the stage of each export, and back
+    stage_of = {e: export_stage(dockerfile, e, arch) for e in REGISTRY_EXPORTS}
+    export_of = {s: e for e, s in stage_of.items()}
+    # the 32-bit ARM locks stand beside the others in the shared stages' directories and
+    # apk reads them on armv7 only: they move no other architecture's key
+    skip = () if is_armv7(arch) else ('lock.armv7',)
 
     def key(e):
         if e in out:
             return out[e]['key']
-        if e not in st:
-            raise ValueError(f'{dockerfile}: no stage {e}')
-        own, takes, todo = [], set(), [e]
+        top = stage_of.get(e, e)
+        if top not in st:
+            raise ValueError(f'{dockerfile}: no stage {top}')
+        own, takes, todo = [], set(), [top]
         while todo:
             n = todo.pop()
             if n in own or n not in st:
                 continue
-            if n != e and n in REGISTRY_EXPORTS:
-                takes.add(n)
+            if n != top and n in export_of:
+                takes.add(export_of[n])
                 continue
             own.append(n)
             todo += [st[n][0]] + st[n][1]
@@ -423,7 +473,7 @@ def export_keys(dockerfile, repo, over=None, arch='arm64', exports=None):
                     if ref != 'scratch' and ref not in st and (plat is None or 'TARGETPLATFORM' in plat):
                         target_plat = True
                 for p in _context_paths(line, args):
-                    files.update(_file_entries(repo, p))
+                    files.update(_file_entries(repo, p, skip))
         if target_plat:
             text.append(f'platform=linux/{arch}')
         kept = sorted(a for a in names
@@ -432,7 +482,7 @@ def export_keys(dockerfile, repo, over=None, arch='arm64', exports=None):
         text += [f'file={f}' for f in sorted(files, key=lambda x: x.encode())]
         text += [f'in.{t}={key(t)}' for t in sorted(takes)]
         body = ''.join(x + '\n' for x in text)
-        out[e] = {'key': hashlib.sha256(body.encode()).hexdigest(), 'text': body, 'stages': own,
+        out[e] = {'key': hashlib.sha256(body.encode()).hexdigest(), 'text': body, 'stages': own, 'stage': top,
                   'takes': sorted(takes), 'args': sorted(names), 'inputs': [i for i in gits if i in kept],
                   'fetches': [i for i in gits if i in names]}
         return out[e]['key']

@@ -1,35 +1,8 @@
-# What every GlassineOS system needs, whatever its display or device. Applications are
-# not here: people install them as live packages. Our components' own dependencies come
-# with their packages, so they aren't listed either.
-
-# system
-alpine-base
-tzdata
-eudev
-dbus
-polkit
-
-# deployments: read-only bases, tried updates, reset (GlassineOS/boot)
-glassine-deploy
-btrfs-progs
-zstd
-
-# system updates (GlassineOS/boot spec 014, glassine-deploy update): the channel is JSON
-# (jq), signed with minisign, downloaded with curl; the metered-network check is nmcli
-# (networkmanager-cli, below)
-jq
-minisign
-curl
-
-# reboot with a reason (recovery, bootloader) after a clean shutdown (GlassineOS/boot)
-glassine-reboot
-
-# network
-networkmanager
-networkmanager-wifi
-networkmanager-cli
-networkmanager-openrc
-wpa_supplicant
+# What the desktop systems add to what every system has (stages/glassine-base/packages,
+# installed with these in one transaction, scripts/common-stage.sh; spec 006, FR-003):
+# sound, Bluetooth, graphics, the portals and Flatpak. Applications are not here: people
+# install them as live packages. Our components' own dependencies come with their
+# packages, so they aren't listed either.
 
 # sound and Bluetooth
 pipewire
