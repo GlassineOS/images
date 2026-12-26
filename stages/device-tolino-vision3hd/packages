@@ -1,2 +1,9 @@
-# Tolino Vision 3 HD: nothing beyond the Reader's packages (the kernel is not in the base
-# chain). Its configuration files are in rootfs/.
+# Tolino Vision 3 HD: what its hardware needs beyond the Reader's packages (the kernel is
+# not in the base chain). Its configuration files are in rootfs/.
+
+# Wi-Fi: the BCM43362's firmware. The board's settings are the Shine 2 HD's from the same
+# package, under this board's name (rootfs/): the vendor's own differ in four
+# values (antenna gain, a detection threshold, spur avoidance, an id). Networks were found
+# with these on the device on 2026-12-26; range and speed weren't measured.
+linux-firmware-brcm
+wireless-regdb
