@@ -144,11 +144,12 @@ echo b > "$W/f"; GIT_COMMITTER_DATE='2020-01-02T00:00:00Z' gc commit -q -am B
 B=$(gc rev-parse HEAD); BTREE=$(gc rev-parse "$B^{tree}"); export FAKE_BOOT_COMMIT=$B
 gc checkout -q "$A"; echo c > "$W/f"; GIT_COMMITTER_DATE='2020-01-03T00:00:00Z' gc commit -q -am C
 C=$(gc rev-parse HEAD); CTREE=$(gc rev-parse "$C^{tree}")
-# every input: its commit ARG, the ARG naming its repository, its branch
+# every input of the target's build: its commit ARG, the ARG naming its repository, its branch
 INPUTS=$(python3 -I -c "
 import sys; sys.path.insert(0, sys.argv[1]); import glassine_pins as g
-d = sys.argv[1] + '/../Dockerfile'; b = g.branches(d)
-for c, u in g.repos(d).items(): print(c, u, b[c])" "$R/scripts")
+d = sys.argv[1] + '/../Dockerfile'; b = g.target_inputs(d, {'DEVICE': sys.argv[2]})
+for c, u in g.repos(d).items():
+    if c in b: print(c, u, b[c])" "$R/scripts" "$TARGET")
 OVER=""
 for br in $(echo "$INPUTS" | awk '{print $3}' | sort -u); do git -C "$W" push -q "$G" "$B:refs/heads/$br"; done
 git -C "$W" push -q "$G" "$C:refs/side/c"     # in the repository, on no branch
