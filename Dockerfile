@@ -54,7 +54,7 @@ ARG KERNEL=sdm660
 # The 32-bit ARM kernel of kernel-imx6sl, and its device trees (no tree commit of their
 # own yet)
 # branch: glassine/imx6sl-7.1
-ARG LINUX_IMX6SL=e0607f95c186338c0da098cdb8e4cabea71b8695
+ARG LINUX_IMX6SL=9d28521ea3cd41c4cd62c5b682d4148ebf8c5fad
 ARG LINUX_FIRMWARE=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20250509
 # the license texts of the PC kernel's linux-firmware packages: upstream's repository at
 # the tag of the packages' version (kernel-package.sh fails when the two differ) and that
