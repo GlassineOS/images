@@ -24,7 +24,26 @@ concurrency:
   group: reader-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # the Reader's kernel and device tree: pulled, or built when their pin is new. The
+  # compiler is a PC's: on the ARM runner below it would run emulated, for hours.
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - run: scripts/registry exports tolino-vision3hd /tmp/out/reader
+      # a tar keeps the modes, which the artifact store would drop
+      - run: tar -C /tmp/out -cf /tmp/reader-exports.tar reader
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reader-exports
+          path: /tmp/reader-exports.tar
+          retention-days: 1
+
   qemu:
+    needs: kernel
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
@@ -36,8 +55,13 @@ jobs:
       - uses: docker/setup-buildx-action@v4
       # materialization and the disk checks mount btrfs on loop devices
       - run: sudo modprobe btrfs
+      - uses: actions/download-artifact@v8
+        with:
+          name: reader-exports
+          path: ${{ runner.temp }}
+      - run: tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/reader-exports.tar"
       - name: the memory system and the first start
-        run: sh scripts/test-reader-qemu.sh
+        run: QTEST_EXPORTS="$RUNNER_TEMP/reader" sh scripts/test-reader-qemu.sh
       - name: logs
         if: always()
         uses: actions/upload-artifact@v7
