@@ -61,6 +61,8 @@ release.json (release_format 1):
                    min_partition_bytes = the target's board.conf PART_SIZE (every later
                    boot image is packed to that limit)
   ram-environment  with --ramenv: kind raw-image, min_partition_bytes = its size
+  (a base that needs more than targets/TARGET/release.conf's SYSTEM_PART_SIZE, where
+                   the target sets one, fails)
   boot-loader      the target's pin (targets/TARGET/release.conf: BOOT_LOADER_URL,
                    _SHA256, _PART_SIZE): kind raw-image, min_partition_bytes = the boot
                    loader partition's size
@@ -601,6 +603,11 @@ def main(argv):
                 res[k] = v
 
         arts = {}
+        # a target that fixes its system partition (release.conf SYSTEM_PART_SIZE)
+        sys_part = shell_conf(conf, 'SYSTEM_PART_SIZE')
+        if sys_part and (not sys_part.isdigit() or int(res['min_partition_bytes']) > int(sys_part)):
+            raise Fail(f'base: needs a partition of {res["min_partition_bytes"]} bytes, {conf}: '
+                       f'SYSTEM_PART_SIZE={sys_part}')
         pool_rel = f'base/{base}.pool.img'
         os.makedirs(os.path.join(stage, 'base'))
         os.rename(os.path.join(stage, 'o', 'pool.img'), os.path.join(stage, pool_rel))

@@ -22,7 +22,7 @@ arch=aarch64
 case $arch in
 aarch64) plat=linux/arm64 lf=lock extra="initramfs ramenv recovery" ;;
 x86_64) plat=linux/amd64 lf=lock.x86_64 extra="initramfs kernel-stable" ;;
-armv7) plat=linux/arm/v7 lf=lock.armv7 extra="initramfs-armv7" ;;
+armv7) plat=linux/arm/v7 lf=lock.armv7 extra="initramfs-armv7 ramenv-armv7" ;;
 *) echo "lock.sh: unknown architecture $arch (aarch64, x86_64, armv7)" >&2; exit 2 ;;
 esac
 if [ $# -gt 0 ]; then devices=$*

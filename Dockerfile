@@ -84,6 +84,12 @@ ARG INSTALLER=https://github.com/GlassineOS/installer
 # it isn't one of the build's git inputs (a base records it as arg.INSTALLER_COMMIT).
 # At least 02b4429 (description format 5: keep_updates).
 ARG INSTALLER_COMMIT=2ca9eb38d693bc9fb6cbafa521027e97bdabf066
+# glassine-readerwrite, the program in an e-reader's memory system: the installer
+# repository again, pinned on its own so that the other use of it (above) doesn't move
+# branch: main
+ARG READERWRITE_COMMIT=25d447ef7802b27da2111c903a095137f4b69df0
+# the Rust toolchain it is built with (the installer's own version), cross-compiling
+ARG RUST=rust:1.99-alpine3.24@sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383
 
 # The source at the pinned commit, with a shallow .git (one commit: the build checks it
 # is that commit, unchanged). BuildKit's own git source would fetch the whole history
@@ -475,6 +481,10 @@ RUN --mount=type=bind,source=stages/device-tolino-vision3hd,target=/run/stage \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
 COPY stages/device-tolino-vision3hd/rootfs/ /
+# the desktop's health check asks for a panel daemon, which a kernel-driven panel has none
+# of: without this no deployment is accepted (scripts/health-kernel-panel.sh)
+RUN --mount=type=bind,source=scripts/health-kernel-panel.sh,target=/run/health-kernel-panel.sh \
+    sh /run/health-kernel-panel.sh
 # the board keys the booted system reads: the target's board.conf, the same file the
 # boot image carries
 COPY --chmod=644 targets/tolino-vision3hd/board.conf /etc/glassine-bootimg/board.conf
@@ -620,6 +630,83 @@ RUN --mount=type=bind,from=kernel-export,source=/modules,target=/run/modules \
 
 FROM scratch AS ramenv-export
 COPY --from=ramenv-boot /out/ /
+
+# The memory system of a 32-bit e-reader (docs/ramenv.md, "The e-reader's memory
+# system"): started over USB by the installer, it serves the eMMC to it through
+# glassine-readerwrite (GlassineOS/installer). Its own stages and scripts, so that
+# nothing above changes:
+#
+#   readerwrite-src → readerwrite-build → readerwrite
+#   kernel-export → ramenv-modules-armv7
+#   alpine → ramenv-armv7                                    (its tools, lock.armv7)
+#   ramenv-armv7 + readerwrite + ramenv-modules-armv7 → ramenv-initramfs-armv7
+#   kernel-export + dtb-export-armv7 + ramenv-initramfs-armv7 + boot-src-armv7
+#       → ramenv-boot-armv7 → ramenv-export-armv7
+#
+#   docker buildx build --platform linux/arm/v7 --target ramenv-export-armv7 \
+#       --build-arg DEVICE=tolino-vision3hd --build-arg KERNEL=imx6sl -o type=local,dest=out .
+#
+# Another source for the program: --build-context readerwrite-src=DIR (the checkout at
+# DIR/src/installer), or the built program: --build-context readerwrite=DIR
+# (DIR/glassine-readerwrite), which the tests use for their stand-in.
+FROM --platform=$BUILDPLATFORM ${ALPINE} AS readerwrite-src
+ARG INSTALLER READERWRITE_COMMIT
+RUN --mount=type=bind,source=scripts/git-fetch.sh,target=/run/git-fetch.sh \
+    apk add -q --no-cache git \
+    && sh /run/git-fetch.sh readerwrite-src "$INSTALLER" "$READERWRITE_COMMIT" /src/installer
+WORKDIR /src/installer
+
+FROM --platform=$BUILDPLATFORM ${RUST} AS readerwrite-build
+RUN rustup target add armv7-unknown-linux-musleabihf
+# static, linked by the toolchain's own linker with its own musl; the versions are
+# Cargo.lock's
+RUN --mount=type=bind,from=readerwrite-src,source=/src/installer,target=/src/installer \
+    cd /src/installer \
+    && CARGO_TARGET_DIR=/tmp/target CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld \
+       CARGO_PROFILE_RELEASE_STRIP=symbols RUSTFLAGS="--remap-path-prefix=/usr/local/cargo=/cargo" \
+       cargo build --release --locked --target armv7-unknown-linux-musleabihf -p glassine-installer-readerwrite \
+    && mkdir /out && cp /tmp/target/armv7-unknown-linux-musleabihf/release/glassine-readerwrite /out/
+
+FROM scratch AS readerwrite
+COPY --from=readerwrite-build /out/ /
+
+FROM --platform=$BUILDPLATFORM ${ALPINE} AS ramenv-modules-armv7
+ARG DEVICE
+RUN --mount=type=bind,from=kernel-export,source=/modules,target=/run/modules \
+    --mount=type=bind,source=ramenv/targets/${DEVICE}.conf,target=/run/ramenv.conf \
+    --mount=type=bind,source=ramenv/reader-modules.sh,target=/run/reader-modules.sh \
+    apk add -q --no-cache zstd && sh /run/reader-modules.sh /run/modules /run/ramenv.conf /out
+
+# the build tools of stages/ramenv, with its lock.armv7
+FROM alpine AS ramenv-armv7
+ARG LOCK=check
+RUN --mount=type=bind,source=stages/ramenv,target=/run/stage \
+    --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
+    --mount=type=cache,target=/var/cache/apk,sharing=locked \
+    LOCK=$LOCK sh /run/apk-stage.sh
+
+FROM ramenv-armv7 AS ramenv-initramfs-armv7
+ARG DEVICE
+RUN --mount=type=bind,source=ramenv,target=/src/ramenv \
+    --mount=type=bind,source=ramenv/targets/${DEVICE}.conf,target=/run/ramenv.conf \
+    --mount=type=bind,from=ramenv-modules-armv7,source=/out,target=/run/modules \
+    --mount=type=bind,from=readerwrite,target=/run/program \
+    sh /src/ramenv/build-reader.sh /src/ramenv /run/ramenv.conf "$DEVICE" /run/modules \
+       /run/program/glassine-readerwrite /out/ramenv
+
+FROM --platform=linux/amd64 ${KERNEL_BUILD_IMAGE}@${KERNEL_BUILD_DIGEST} AS ramenv-boot-armv7
+ARG DEVICE
+RUN --mount=type=bind,from=kernel-export,source=/modules,target=/run/modules \
+    --mount=type=bind,from=dtb-export-armv7,source=/boot/dtb,target=/run/dtb \
+    --mount=type=bind,from=ramenv-initramfs-armv7,source=/out/ramenv,target=/run/ramenv \
+    --mount=type=bind,from=boot-src-armv7,source=/src/boot,target=/src/boot \
+    --mount=type=bind,source=targets/${DEVICE},target=/run/target \
+    --mount=type=bind,source=ramenv/targets/${DEVICE}.conf,target=/run/ramenv.conf \
+    --mount=type=bind,source=scripts/ramenv-bootimg-armv7.sh,target=/run/ramenv-bootimg.sh \
+    DEVICE=$DEVICE sh /run/ramenv-bootimg.sh
+
+FROM scratch AS ramenv-export-armv7
+COPY --from=ramenv-boot-armv7 /out/ /
 
 # The recovery (docs/recovery.md): the RAM environment plus glassine-deploy (boot at
 # BOOT_COMMIT, the commit the boot initramfs is built from), its tools and the console's

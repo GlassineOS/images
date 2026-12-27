@@ -133,7 +133,8 @@ kept as <artifacts>/.logs/<TARGET>/<start>.log.
 Environment: BUILD_TIMEOUT (seconds per export, default 14400), BUILD_MIN_ARTIFACTS_GIB,
 BUILD_MIN_DOCKER_GIB, MATERIALIZE_IMAGE (default alpine:3.24), GLASSINE_REGISTRY (the
 registry's prefix, default ghcr.io/glassineos), GIT_TIMEOUT, GIT_TRIES, and
-materialize's own.
+materialize's own. BUILD_SKIP_EMULATION_CHECK=1: don't ask docker buildx which platforms
+it emulates (a docker-container builder emulates with its own qemu and lists none).
 
 Exit: 0 built, 1 failed (nothing new in the artifacts folder but the log), 2 usage,
 3 preflight failed, 4 another materialization holds the host lock.
@@ -231,7 +232,9 @@ def check_emulation(arch, others=()):
     --platform of any stage) that isn't the host's must be listed by docker buildx."""
     host = 'linux/' + ARCHES.get(platform.machine(), platform.machine())
     need = sorted(({f'linux/{arch}'} | set(others)) - {host})
-    if not need:
+    # a docker-container builder runs other architectures with the emulators inside its
+    # own image, which `buildx inspect` doesn't list: the person's word for it
+    if not need or os.environ.get('BUILD_SKIP_EMULATION_CHECK') == '1':
         return []
     rc, out, err = run(['docker', 'buildx', 'inspect'], 30)
     if rc != 0:
@@ -667,7 +670,8 @@ def preflight(o, target, adir, work, log):
 
     # the registry exports: each one's key, and whether it is published under it
     def registry_plan():
-        keys = glassine_pins.export_keys(dockerfile, REPO, over, arch or 'arm64')
+        # the platform's name, as scripts/registry keys it (arm/v7 for a target's armv7)
+        keys = glassine_pins.export_keys(dockerfile, REPO, over, ARCHES.get(arch, arch) or 'arm64')
         # an export reading a local checkout, or taking in one that does, is built here
         # (a trial changes it; specs/003, Scenario 4): the registry isn't asked for it
         local = {}
