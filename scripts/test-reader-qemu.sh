@@ -24,7 +24,8 @@
 # Needs docker (buildx with arm/v7 emulation, privileged containers), python3, git and
 # the network. LOCK=refresh: build with the lock comparison off. QTEST_BOOT_TIMEOUT:
 # seconds per boot (default 1800). QTEST_KEEP=1 keeps the large files. Works in
-# .out/test-reader-qemu/.
+# .out/test-reader-qemu/. QTEST_EXPORTS: a directory `scripts/registry exports` made
+# before, instead of pulling or building the kernel here.
 set -eu
 P=$(cd "$(dirname "$0")/.." && pwd)
 O=$P/.out/test-reader-qemu
@@ -51,7 +52,12 @@ cleanup() {
 }
 trap cleanup EXIT
 # the Reader's kernel and device tree, pulled from the registry (or built)
-"$P/scripts/registry" exports $D "$O/reg" > "$O/registry.out" 2>&1 || { tail -30 "$O/registry.out" >&2; die "the registry exports failed"; }
+if [ -n "${QTEST_EXPORTS:-}" ]; then
+	cp -a "$QTEST_EXPORTS" "$O/reg"
+else
+	"$P/scripts/registry" exports $D "$O/reg" > "$O/registry.out" 2>&1 || { tail -30 "$O/registry.out" >&2; die "the registry exports failed"; }
+fi
+[ -d "$O/reg/kernel-export" ] && [ -d "$O/reg/dtb-export" ] || die "no kernel or device tree in $O/reg"
 BARGS="--platform linux/arm/v7 --build-arg DEVICE=$D --build-arg KERNEL=imx6sl --build-arg LOCK=${LOCK:-check}
 	--build-context kernel-export=$O/reg/kernel-export --build-context dtb-export-armv7=$O/reg/dtb-export"
 
