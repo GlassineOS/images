@@ -87,7 +87,7 @@ ARG INSTALLER_COMMIT=2ca9eb38d693bc9fb6cbafa521027e97bdabf066
 # glassine-readerwrite, the program in an e-reader's memory system: the installer
 # repository again, pinned on its own so that the other use of it (above) doesn't move
 # branch: main
-ARG READERWRITE_COMMIT=25d447ef7802b27da2111c903a095137f4b69df0
+ARG READERWRITE_COMMIT=9ae267693d3815ef47c9a9784ee3c695e0f28f04
 # the Rust toolchain it is built with (the installer's own version), cross-compiling
 ARG RUST=rust:1.99-alpine3.24@sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383
 
