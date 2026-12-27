@@ -481,10 +481,6 @@ RUN --mount=type=bind,source=stages/device-tolino-vision3hd,target=/run/stage \
     --mount=type=cache,target=/var/cache/apk,sharing=locked \
     LOCK=$LOCK sh /run/apk-stage.sh
 COPY stages/device-tolino-vision3hd/rootfs/ /
-# the desktop's health check asks for a panel daemon, which a kernel-driven panel has none
-# of: without this no deployment is accepted (scripts/health-kernel-panel.sh)
-RUN --mount=type=bind,source=scripts/health-kernel-panel.sh,target=/run/health-kernel-panel.sh \
-    sh /run/health-kernel-panel.sh
 # the board keys the booted system reads: the target's board.conf, the same file the
 # boot image carries
 COPY --chmod=644 targets/tolino-vision3hd/board.conf /etc/glassine-bootimg/board.conf
