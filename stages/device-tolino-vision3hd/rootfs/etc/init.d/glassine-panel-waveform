@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+# The panel's waveform, this unit's own, from the eMMC to where the display driver asks
+# for it (/usr/libexec/glassine-panel-waveform). In sysinit, before anything loads the
+# display driver; after glassine-device-seed, which sets the firmware path too on a
+# device that has a seed (the Reader has none).
+# shellcheck disable=SC2034  # read by openrc-run
+description="glassine: the panel's waveform, from this unit's eMMC"
+
+depend() {
+	after devfs sysfs glassine-device-seed
+	before udev udev-trigger mdev hwdrivers modules
+	keyword -docker -lxc -podman
+}
+
+start() {
+	ebegin "glassine-panel-waveform: reading this unit's waveform"
+	timeout 60 /usr/libexec/glassine-panel-waveform
+	eend $? "no waveform: the panel stays dark (see the kernel log)"
+}

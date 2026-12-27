@@ -1,0 +1,49 @@
+# The Reader's memory system, release and first start (specs/006): the host test of the
+# panel's waveform, and scripts/test-reader-qemu.sh in an emulated 32-bit ARM machine.
+# On a native arm64 runner, as build-armv7: the builds are 32-bit containers, the guest
+# is emulated. The program in the memory system is a stand-in, and the kernel Debian's:
+# no emulator runs the device's kernel, boot loader, USB, panel or Wi-Fi.
+name: reader
+on:
+  pull_request:
+    paths: &paths
+      - Dockerfile
+      - ramenv/**
+      - stages/**
+      - targets/tolino-vision3hd/**
+      - keys/**
+      - scripts/**
+      - .github/workflows/reader.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: reader-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  qemu:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: the panel's waveform, on an invented image
+        run: sh scripts/test-panel-waveform.sh
+      # the runner's processor may not run 32-bit ARM code itself
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      # materialization and the disk checks mount btrfs on loop devices
+      - run: sudo modprobe btrfs
+      - name: the memory system and the first start
+        run: sh scripts/test-reader-qemu.sh
+      - name: logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reader-qemu-logs
+          path: |
+            .out/test-reader-qemu/*.log
+            .out/test-reader-qemu/*.out
+          if-no-files-found: ignore

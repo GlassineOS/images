@@ -1,0 +1,152 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# An e-reader's memory system (docs/ramenv.md, "The e-reader's memory system"): started
+# once over USB (fastboot boot), it mounts nothing from the storage, sets the whole eMMC
+# read-only in the kernel, offers it to the installer through glassine-readerwrite (which
+# alone decides what may be written) and restarts the reader when that ends. It loads the
+# battery's and the panel power chip's drivers, never the display driver. Device facts
+# come from /etc/glassine/ramenv.conf (ramenv/targets/<device>.conf):
+#   RAMENV_TRANSPORT       usb (default) or stream (the emulator tests)
+#   RAMENV_STREAM          the character device of the stream transport
+#   RAMENV_UDC             the USB device controller (empty: the first one there)
+#   RAMENV_UDC_WAIT        seconds to wait for it
+#   RAMENV_USB_VENDOR, RAMENV_USB_PRODUCT   the gadget's ids
+#   RAMENV_DISK_WAIT       seconds to wait for the eMMC
+#   RAMENV_IDLE            the program's --idle (empty: its own default)
+# The modules to load are listed, in order, in /lib/modules-ramenv/load.list.
+/bin/busybox mkdir -p /bin /proc /sys /dev /run /tmp
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+log() { echo "<5>glassine-reader: $*" > /dev/kmsg; }
+restart() { sync; reboot -f; sleep 30; echo b > /proc/sysrq-trigger; sleep 60; }
+# never returns: the reason in the kernel log, time to read it, then the normal start
+leave() { echo "<3>glassine-reader: $*; restarting in 30 s" > /dev/kmsg; sleep 30; restart; }
+
+RAMENV_TRANSPORT=usb RAMENV_STREAM='' RAMENV_UDC='' RAMENV_UDC_WAIT=60
+RAMENV_USB_VENDOR=0x1d6b RAMENV_USB_PRODUCT=0x0104 RAMENV_DISK_WAIT=60 RAMENV_IDLE=''
+[ -r /etc/glassine/ramenv.conf ] && . /etc/glassine/ramenv.conf
+log "starting ($(uname -r))"
+
+# the eMMC: the mmc disk with boot areas (the other controllers hold the Wi-Fi chip)
+disk='' t=0
+while :; do
+	n=0
+	for b in /sys/block/mmcblk*boot0; do
+		[ -e "$b" ] || continue
+		disk=${b##*/}; disk=${disk%boot0}; n=$((n + 1))
+	done
+	[ $n = 0 ] || break
+	[ $t -lt "$RAMENV_DISK_WAIT" ] || leave "no eMMC after $RAMENV_DISK_WAIT s"
+	sleep 1; t=$((t + 1))
+done
+[ $n = 1 ] || leave "$n disks with boot areas, not one eMMC"
+
+# read-only in the kernel: the disk, its partitions and its boot areas
+for d in "$disk" /sys/block/"$disk"/"$disk"p* "$disk"boot0 "$disk"boot1; do
+	d=${d##*/}
+	[ -b "/dev/$d" ] || continue
+	blockdev --setro "/dev/$d" && [ "$(blockdev --getro "/dev/$d")" = 1 ] || leave "cannot set $d read-only"
+done
+log "eMMC $disk, read-only"
+
+while read -r m; do
+	insmod "/lib/modules-ramenv/$m" || leave "cannot load $m"
+done < /lib/modules-ramenv/load.list
+
+# the facts the program hands to the installer: nothing that belongs to one unit
+model=unknown
+[ ! -r /proc/device-tree/model ] || model=$(tr -d '\000' < /proc/device-tree/model)
+facts() {
+	battery=unknown charging=unknown panel=missing
+	for p in /sys/class/power_supply/*; do
+		[ "$(cat "$p/type" 2>/dev/null)" = Battery ] || continue
+		c=$(cat "$p/capacity" 2>/dev/null)
+		case $c in ''|*[!0-9]*) ;; *) [ "$c" -gt 100 ] || battery=$c ;; esac
+		case $(cat "$p/status" 2>/dev/null) in
+		Charging) charging=yes ;;
+		Discharging|"Not charging"|Full) charging=no ;;
+		esac
+		break
+	done
+	for d in /sys/bus/i2c/drivers/tps65185/*-0068; do
+		[ ! -e "$d" ] || panel=ok
+	done
+	printf 'format=1\nmodel=%s\nbattery=%s\ncharging=%s\npanel-power=%s\n' \
+		"$model" "$battery" "$charging" "$panel" > /run/facts.tmp
+	mv /run/facts.tmp /run/facts
+}
+facts
+( while sleep 10; do facts; done ) &
+factspid=$!
+
+set -- --facts /run/facts
+[ -z "$RAMENV_IDLE" ] || set -- --idle "$RAMENV_IDLE" "$@"
+
+G=/sys/kernel/config/usb_gadget/glassine-reader
+case $RAMENV_TRANSPORT in
+usb)
+	mount -t configfs configfs /sys/kernel/config 2>/dev/null
+	mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ffs.reader \
+		|| leave "no USB gadget support (configfs)"
+	echo "$RAMENV_USB_VENDOR" > $G/idVendor
+	echo "$RAMENV_USB_PRODUCT" > $G/idProduct
+	echo 0x0200 > $G/bcdUSB
+	# no serial number string: the computer learns nothing about the unit from USB
+	echo GlassineOS > $G/strings/0x409/manufacturer
+	echo "GlassineOS e-reader installer" > $G/strings/0x409/product
+	echo "Installer" > $G/configs/c.1/strings/0x409/configuration
+	echo 250 > $G/configs/c.1/MaxPower
+	# Microsoft OS descriptors: Windows binds WinUSB to the vendor interface by itself
+	if [ -d $G/os_desc ]; then
+		echo 1 > $G/os_desc/use
+		echo 0xcd > $G/os_desc/b_vendor_code
+		echo MSFT100 > $G/os_desc/qw_sign
+		ln -s $G/configs/c.1 $G/os_desc/ 2>/dev/null
+	fi
+	ln -s $G/functions/ffs.reader $G/configs/c.1/
+	mkdir -p /dev/ffs-reader
+	mount -t functionfs reader /dev/ffs-reader || leave "cannot mount the FunctionFS instance"
+	rm -f /run/readerwrite.ready
+	glassine-readerwrite --ffs /dev/ffs-reader --ready /run/readerwrite.ready "$@" "/dev/$disk" &
+	pid=$!
+	t=0
+	while [ ! -e /run/readerwrite.ready ]; do
+		kill -0 $pid 2>/dev/null || { wait $pid; leave "glassine-readerwrite stopped during setup (exit $?)"; }
+		[ $t -lt 300 ] || leave "glassine-readerwrite not ready after 30 s"
+		sleep 0.1; t=$((t + 1))
+	done
+	udc=$RAMENV_UDC t=0
+	[ -n "$udc" ] || udc=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+	while [ -z "$udc" ] || [ ! -e "/sys/class/udc/$udc" ]; do
+		[ $t -lt "$RAMENV_UDC_WAIT" ] || leave "no USB device controller after $RAMENV_UDC_WAIT s"
+		sleep 1; t=$((t + 1))
+		[ -n "$RAMENV_UDC" ] || udc=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+	done
+	echo "$udc" > $G/UDC || leave "cannot bind the gadget to $udc"
+	log "USB gadget on $udc ($RAMENV_USB_VENDOR:$RAMENV_USB_PRODUCT)"
+	;;
+stream)
+	[ -n "$RAMENV_STREAM" ] || leave "RAMENV_TRANSPORT=stream without RAMENV_STREAM"
+	t=0
+	while [ ! -c "$RAMENV_STREAM" ]; do
+		[ $t -lt 30 ] || leave "no $RAMENV_STREAM"
+		sleep 1; t=$((t + 1))
+	done
+	# a background command's stdin is /dev/null unless it is redirected here
+	glassine-readerwrite "$@" "/dev/$disk" <> "$RAMENV_STREAM" >&0 &
+	pid=$!
+	;;
+*) leave "unknown RAMENV_TRANSPORT $RAMENV_TRANSPORT" ;;
+esac
+
+wait $pid
+rc=$?
+kill $factspid 2>/dev/null
+# 0: the computer asked to quit; 3: it asked for nothing for the idle time
+case $rc in
+0|3) log "glassine-readerwrite ended (exit $rc); restarting"; restart ;;
+*) leave "glassine-readerwrite failed (exit $rc)" ;;
+esac

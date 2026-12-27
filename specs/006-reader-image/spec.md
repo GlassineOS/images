@@ -1,7 +1,12 @@
 # Feature Specification: A Reader image, and its updates
 
 **Feature branch:** `tolino-image`
-**Created:** 2026-12-26 · **Status:** Approved 2026-12-26; nothing is built yet
+**Created:** 2026-12-26 · **Status:** Approved 2026-12-26. Built: the base, the kernel
+and boot image, the release for the installer (system partition, boot image, memory
+system) and the waveform service (scenario 5). Shown only in an emulator, with a generic
+kernel: the first start from the installer's layout, the memory system's init with a
+stand-in program, the waveform service on an invented image. Not yet: anything of this on
+the device, updates, the channel.
 **Builds on:** [001-base-build](../001-base-build/spec.md),
 [002-base-boot-acceptance](../002-base-boot-acceptance/spec.md),
 [003-kernel-outputs-registry](../003-kernel-outputs-registry/spec.md) · **Interfaces

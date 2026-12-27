@@ -271,3 +271,57 @@ Not covered by the tests: the device kernel's UDC, eMMC host and watchdog, the b
 loader's recovery path and `fastboot boot`, Windows' WinUSB binding, a browser's WebUSB,
 and the installer's reader and writer against the daemon over a real transport (only
 the pinned bytes tie them).
+
+## The e-reader's memory system
+
+The Tolino Vision 3 HD (32-bit ARM) has a memory system of its own. It doesn't use
+`glassine-ramread`: it runs `glassine-readerwrite` (GlassineOS/installer, `readerwrite/`),
+which reads and writes the eMMC for the installer and alone decides what may be written.
+The computer starts it over USB (`download` and `boot` in the boot loader's fastboot).
+Nothing writes it to a partition.
+
+    docker buildx build --platform linux/arm/v7 --target ramenv-export-armv7 \
+        --build-arg DEVICE=tolino-vision3hd --build-arg KERNEL=imx6sl -o type=local,dest=out .
+
+| Part | What it is |
+|---|---|
+| `ramenv/reader-init` | its init |
+| `ramenv/build-reader.sh`, `ramenv/reader-modules.sh` | the initramfs: static busybox, the program, the kernel modules, the init, the config |
+| `scripts/ramenv-bootimg-armv7.sh` | the boot image: zImage with the device tree appended, the initramfs as ramdisk |
+| `ramenv/targets/tolino-vision3hd.conf` | the modules, the command line, the boot loader's limits |
+
+The program is built static for armv7 with musl, from GlassineOS/installer at
+`READERWRITE_COMMIT` (Dockerfile). The build refuses a program without `--ffs`,
+`--ready` and `--facts`. **The pinned commit doesn't have them yet**, so until the pin
+moves a build needs another source: `--build-context readerwrite-src=DIR` (a checkout at
+`DIR/src/installer`) or `--build-context readerwrite=DIR` (a built program,
+`DIR/glassine-readerwrite`).
+
+The init:
+
+1. mounts proc, sysfs, devtmpfs, configfs and FunctionFS, nothing from the storage;
+2. finds the eMMC by its boot areas and sets the disk, its partitions and boot areas
+   read-only in the kernel (`blockdev --setro`). To write, the program must clear this
+   itself;
+3. loads the battery's drivers (`rn5t618-adc`, `rn5t618_power`) and the panel power
+   chip's (`tps65185`). It never loads the display driver `mxc_epdc_drm`;
+4. writes `/run/facts` for the program, again every 10 s: `format=1`, `model=`,
+   `battery=0..100|unknown`, `charging=yes|no|unknown`, `panel-power=ok|missing`
+   (`ok`: the power chip's driver took the chip at I2C address `0x68`). Nothing that
+   belongs to one unit;
+5. sets up the USB gadget (`1d6b:0104`, "GlassineOS e-reader installer", no serial
+   number, Microsoft OS descriptors), starts
+   `glassine-readerwrite --ffs DIR --ready FILE --facts FILE DEVICE`, waits for the ready
+   file and binds the controller;
+6. restarts the reader when the program ends with 0 (quit) or 3 (idle). Anything that
+   fails is said in the kernel log, and the reader restarts 30 s later.
+
+The boot loader takes a kernel with its tree of at most 16744448 bytes and a command
+line of at most 149 characters and 12 words; the build checks both. Its download limit
+isn't known; the build holds the image to 32 MiB.
+
+`scripts/test-reader-qemu.sh memory` runs the built initramfs in an emulated 32-bit
+machine with a stand-in program (`ramenv/test/reader-standin.sh`), Debian's kernel and no
+modules. It shows the read-only eMMC, the facts file, the gadget on an emulated USB
+controller and the restarts. It doesn't show the Reader's kernel, its modules, its USB
+controller, its boot loader or the real program.

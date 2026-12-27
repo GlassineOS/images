@@ -1,0 +1,55 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# This unit's panel waveform, from the eMMC's protected area into RAM, where the kernel's
+# firmware loader finds it (spec 006, FR-007): it belongs to one unit, so no base carries
+# it. At byte 0x700000 of the eMMC's user area; the 16 bytes before it are
+# ff f5 af ff 78 56 34 12, the size (u32, little-endian) and 4 more bytes. Written to
+# /run/glassine/device/imx/epdc/epdc.fw, and /run/glassine/device made the firmware path
+# when none is set (the kernel still searches /lib/firmware after it, so the Wi-Fi
+# firmware is found). Only reads the disk. Never prints the waveform.
+#
+# Tests set GLASSINE_SYS, GLASSINE_DEV and GLASSINE_RUN (a made-up /sys, /dev and /run).
+set -eu
+SYS=${GLASSINE_SYS:-/sys} DEV=${GLASSINE_DEV:-/dev} RUN=${GLASSINE_RUN:-/run}
+AT=7340032		# 0x700000
+MIN=102400 MAX=12582912	# 100 KiB, 0xC00000
+say() {
+	echo "glassine-panel-waveform: $*" >&2
+	[ -w "$DEV/kmsg" ] && echo "<4>glassine-panel-waveform: $*" > "$DEV/kmsg" || :
+}
+die() { say "$*; the panel gets no waveform"; exit 1; }
+
+# the eMMC is the disk with boot areas (an SD card has none)
+disk='' n=0
+for b in "$SYS"/block/mmcblk*boot0; do
+	[ -e "$b" ] || continue
+	disk=${b##*/}; disk=${disk%boot0}; n=$((n + 1))
+done
+[ $n = 1 ] || die "$n disks with boot areas, not one eMMC"
+d=$DEV/$disk
+
+# shellcheck disable=SC2046  # od's byte columns
+set -- $(dd if="$d" bs=16 skip=$((AT / 16 - 1)) count=1 2>/dev/null | od -An -v -tx1)
+[ $# = 16 ] || die "cannot read $d"
+[ "$1$2$3$4$5$6$7$8" = fff5afff78563412 ] || die "no waveform at byte $AT of $disk (wrong magic)"
+size=$((0x$9 + 0x${10} * 256 + 0x${11} * 65536 + 0x${12} * 16777216))
+[ "$size" -ge $MIN ] && [ "$size" -le $MAX ] || die "a waveform of $size bytes (not between $MIN and $MAX)"
+
+# the path set already (by another service, or the command line) stays, and the file
+# goes there
+P=$SYS/module/firmware_class/parameters/path
+cur=$(cat "$P" 2>/dev/null || :)
+top=${cur:-$RUN/glassine/device}
+[ -z "$cur" ] || [ "$cur" = "$RUN/glassine/device" ] || say "the firmware path is $cur already; the waveform goes there"
+
+umask 077
+o=$top/imx/epdc
+mkdir -p "$o" || die "cannot make $o"
+chmod 700 "$top" "$top/imx" "$o" 2>/dev/null || :
+# bs=4096: AT is a multiple of it
+dd if="$d" bs=4096 skip=$((AT / 4096)) count=$(((size + 4095) / 4096)) 2>/dev/null | head -c "$size" > "$o/epdc.fw.tmp" \
+	|| die "cannot write $o/epdc.fw"
+[ "$(($(wc -c < "$o/epdc.fw.tmp")))" = "$size" ] || { rm -f "$o/epdc.fw.tmp"; die "$disk gave fewer than $size bytes"; }
+chmod 600 "$o/epdc.fw.tmp"
+mv "$o/epdc.fw.tmp" "$o/epdc.fw"
+[ -n "$cur" ] || printf '%s' "$top" > "$P" || die "cannot set the firmware path"

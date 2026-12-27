@@ -230,6 +230,27 @@ releases/<build-id>/
 └── recovery/<id>.img                with --recovery: the recovery, for recovery
 ```
 
+A target may fix the size of its system partition (`SYSTEM_PART_SIZE` in
+`targets/<target>/release.conf`); a base that needs more fails.
+
+**The Reader's release** (`tolino-vision3hd`) has three roles: `base` (the system
+partition, partition 3, 1536 MiB), `kernel` (the boot image, written to partitions 1
+and 2, 32 MiB each) and `ram-environment` (the memory system, docs/ramenv.md). It has no
+boot loader, partition layout or recovery: the installer keeps the boot loader and writes
+the MBR itself. Partition 4 gets 8 MiB of zeros, and the first start formats it.
+
+    scripts/build tolino-vision3hd --artifacts A
+    scripts/registry exports tolino-vision3hd W
+    docker buildx build --platform linux/arm/v7 --build-arg DEVICE=tolino-vision3hd \
+        --build-arg KERNEL=imx6sl --build-context kernel-export=W/kernel-export \
+        --build-context dtb-export-armv7=W/dtb-export \
+        --target ramenv-export-armv7 -o type=local,dest=W/ramenv .
+    scripts/pool-image --ramenv W/ramenv A tolino-vision3hd
+
+`scripts/build` on a computer whose builder is a `docker-container` one without the
+host's binfmt handlers needs `BUILD_SKIP_EMULATION_CHECK=1`. The memory system needs
+another source of `glassine-readerwrite` until its pin moves (docs/ramenv.md).
+
 A target without a boot image (a PC: its target file's `exports=` has no
 `boot-export`) needs `--kernel DIR`, its kernel export, and has the parts of a kernel
 set (GlassineOS/boot's `docs/boot-partition.md`) in place of the boot image, and no
