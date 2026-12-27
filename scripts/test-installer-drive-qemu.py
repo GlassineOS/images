@@ -233,6 +233,7 @@ def main():
                 g.until(('test hook: install on disk',) + fatal, args.session_timeout)
             else:
                 # the desktop and the window, shot at the markers the hook and the window print
+                seen = []
                 for marker, name, why, wait in (
                         ('test hook: the desktop is up', 'session-desktop', 'the live desktop', 12),
                         ('step 2/', 'session-start', 'the installer\'s start screen in the window', 1),
@@ -240,13 +241,16 @@ def main():
                         ('step 11/', 'session-confirm', 'the confirm screen', 1),
                         ('steps: done', 'session-install', 'the install running', 8)):
                     got = g.until((marker,) + fatal + ('FAILED',), args.session_timeout)
+                    seen += got
                     if marker not in got[-1]:
                         break
                     time.sleep(wait)
                     shot(T, qsock, cw, name, why)
                 if args.mode == 'window-cut':
                     # the machine is cut while the install writes (a power loss): QEMU quits at once
-                    g.until(('test hook: the install is writing',) + fatal, args.session_timeout)
+                    # (two programs write the lines, so this one can come before "steps: done")
+                    if not any('test hook: the install is writing' in x for x in seen):
+                        g.until(('test hook: the install is writing',) + fatal, args.session_timeout)
                     time.sleep(25)
                     s_ = socket.socket(socket.AF_UNIX)
                     s_.connect(str(qsock))
