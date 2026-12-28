@@ -13,3 +13,5 @@
 # the panel has a kernel driver: the session starts no panel daemon
 /etc/glassine/display.conf kind=epd
 /etc/glassine/display.conf panel=kernel
+# upright is a turn of 270 degrees: without it glassine-rotd would lay the screen on its side
+/etc/glassine/rotd.conf UPRIGHT=270
