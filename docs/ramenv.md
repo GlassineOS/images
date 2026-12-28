@@ -304,7 +304,9 @@ The init:
    read-only in the kernel (`blockdev --setro`). To write, the program must clear this
    itself;
 3. loads the battery's drivers (`rn5t618-adc`, `rn5t618_power`) and the panel power
-   chip's (`tps65185`). It never loads the display driver `mxc_epdc_drm`;
+   chip's (`tps65185`). It never loads the display driver `mxc_epdc_drm`. While the
+   battery reads 0 it waits up to 30 s: the driver may only just have switched the gauge
+   on;
 4. writes `/run/facts` for the program, again every 10 s: `format=1`, `model=`,
    `battery=0..100|unknown`, `charging=yes|no|unknown`, `panel-power=ok|missing`
    (`ok`: the power chip's driver took the chip at I2C address `0x68`). Nothing that

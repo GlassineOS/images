@@ -12,6 +12,7 @@
 #   RAMENV_UDC_WAIT        seconds to wait for it
 #   RAMENV_USB_VENDOR, RAMENV_USB_PRODUCT   the gadget's ids
 #   RAMENV_DISK_WAIT       seconds to wait for the eMMC
+#   RAMENV_GAUGE_WAIT      seconds to wait for the battery's gauge while it reads 0
 #   RAMENV_IDLE            the program's --idle (empty: its own default)
 # The modules to load are listed, in order, in /lib/modules-ramenv/load.list.
 /bin/busybox mkdir -p /bin /proc /sys /dev /run /tmp
@@ -26,7 +27,7 @@ restart() { sync; reboot -f; sleep 30; echo b > /proc/sysrq-trigger; sleep 60; }
 leave() { echo "<3>glassine-reader: $*; restarting in 30 s" > /dev/kmsg; sleep 30; restart; }
 
 RAMENV_TRANSPORT=usb RAMENV_STREAM='' RAMENV_UDC='' RAMENV_UDC_WAIT=60
-RAMENV_USB_VENDOR=0x1d6b RAMENV_USB_PRODUCT=0x0104 RAMENV_DISK_WAIT=60 RAMENV_IDLE=''
+RAMENV_USB_VENDOR=0x1d6b RAMENV_USB_PRODUCT=0x0104 RAMENV_DISK_WAIT=60 RAMENV_GAUGE_WAIT=30 RAMENV_IDLE=''
 [ -r /etc/glassine/ramenv.conf ] && . /etc/glassine/ramenv.conf
 log "starting ($(uname -r))"
 
@@ -56,12 +57,31 @@ while read -r m; do
 	insmod "/lib/modules-ramenv/$m" || leave "cannot load $m"
 done < /lib/modules-ramenv/load.list
 
+# The power chip's gauge may be off when we start: its driver switches it on, and until the
+# first measurement it reads 0. The installer asks once, right after the start, so wait
+# here. A battery that is really empty still reads 0 afterwards.
+SUPPLIES=/sys/class/power_supply
+gauge_zero() {
+	for p in "$SUPPLIES"/*; do
+		[ "$(cat "$p/type" 2>/dev/null)" = Battery ] || continue
+		[ "$(cat "$p/capacity" 2>/dev/null)" = 0 ]
+		return
+	done
+	return 1
+}
+gauge_wait() {
+	t=0
+	while gauge_zero && [ $t -lt "$RAMENV_GAUGE_WAIT" ]; do sleep 1; t=$((t + 1)); done
+	[ $t = 0 ] || log "waited $t s for the battery's gauge"
+}
+gauge_wait
+
 # the facts the program hands to the installer: nothing that belongs to one unit
 model=unknown
 [ ! -r /proc/device-tree/model ] || model=$(tr -d '\000' < /proc/device-tree/model)
 facts() {
 	battery=unknown charging=unknown panel=missing
-	for p in /sys/class/power_supply/*; do
+	for p in "$SUPPLIES"/*; do
 		[ "$(cat "$p/type" 2>/dev/null)" = Battery ] || continue
 		c=$(cat "$p/capacity" 2>/dev/null)
 		case $c in ''|*[!0-9]*) ;; *) [ "$c" -gt 100 ] || battery=$c ;; esac

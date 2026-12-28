@@ -50,6 +50,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: the panel's waveform, on an invented image
         run: sh scripts/test-panel-waveform.sh
+      - name: The memory system's wait for the battery gauge, with a made-up battery
+        run: sh scripts/test-reader-gauge.sh
       # the runner's processor may not run 32-bit ARM code itself
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
