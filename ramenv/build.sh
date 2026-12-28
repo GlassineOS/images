@@ -75,7 +75,10 @@ if [ -n "$BOOT" ]; then
 	install -m 644 "$SRC/recovery/common.sh" "$I/lib/glassine-recovery/"
 	for t in status describe deploy diag menu; do install -m 755 "$SRC/recovery/$t" "$I/lib/glassine-recovery/"; done
 	install -m 755 "$BOOT/sbin/glassine-deploy" "$I/sbin/glassine-deploy"
-	for l in glassine-state.sh glassine-root.sh glassine-accounts.sh; do
+	# the libraries it reads at its start: all of them, or it can't run at all
+	libs=$(sed -n 's/^\. "\([^"]*\)".*/\1/p' "$BOOT/sbin/glassine-deploy" | sed 's|.*/||; s|^\$LIB$|glassine-state.sh|')
+	case $libs in *glassine-state.sh*) ;; *) die "glassine-deploy names no libraries" ;; esac
+	for l in $libs; do
 		[ -f "$BOOT/lib/$l" ] || die "$BOOT has no lib/$l"
 		install -m 644 "$BOOT/lib/$l" "$I/usr/lib/glassine-boot/$l"
 	done
