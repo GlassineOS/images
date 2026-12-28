@@ -85,6 +85,21 @@ emmc)
 	echo "emmc: $(stat -c %s "$F") bytes"
 	;;
 
+# the second base (STREAM, below /o) into /home/qtest on partition 4
+put)
+	F=/o/emmc.img
+	apk add -q --no-progress losetup >/dev/null
+	for i in $(seq 0 31); do [ -e /dev/loop$i ] || mknod /dev/loop$i b 7 $i; done
+	l=$(losetup -f --show -o $((B + P4 * 512)) --sizelimit $(((END - P4) * 512)) $F)
+	mkdir -p /u && mount -t ext4 "$l" /u
+	d=/u/media/glassine/home/qtest
+	mkdir -p $d && cp "/o/$STREAM" $d/base.btrfs.zst
+	sha256sum < $d/base.btrfs.zst | cut -c1-64 > $d/sha256
+	echo "$BASE2" > $d/base
+	umount /u; losetup -d "$l"
+	echo "put: $BASE2"
+	;;
+
 check)
 	N=$2 F=/o/emmc.img
 	apk add -q --no-progress btrfs-progs e2fsprogs e2fsprogs-extra losetup >/dev/null
@@ -125,5 +140,5 @@ check)
 	[ "$N" != 1 ] || echo "$dep" > /o/dep
 	;;
 *)
-	echo "usage: $0 kit|emmc FILE|check N" >&2; exit 2 ;;
+	echo "usage: $0 kit|emmc FILE|put|check N" >&2; exit 2 ;;
 esac

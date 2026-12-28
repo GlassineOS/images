@@ -17,8 +17,11 @@
 #                 and command line: the first start grows the pool, formats partition 4,
 #                 selects the deployment and restarts; it boots, reads the waveform and
 #                 is accepted
+#   update        after first-start: a second base is received and staged as an update
+#                 (scripts/test-reader-qemu-update-agent.sh): account, setting and files
+#                 stay, then back to the first deployment
 #
-#   scripts/test-reader-qemu.sh [memory|first-start]      default: both
+#   scripts/test-reader-qemu.sh [memory|first-start|update]      default: all
 #   exit 0 = every QTEST check passed
 #
 # Needs docker (buildx with arm/v7 emulation, privileged containers), python3, git and
@@ -30,7 +33,7 @@ set -eu
 P=$(cd "$(dirname "$0")/.." && pwd)
 O=$P/.out/test-reader-qemu
 what=${1:-all}
-case $what in all|memory|first-start) ;; *) sed -n 's/^#   //p' "$0" >&2; exit 2 ;; esac
+case $what in all|memory|first-start|update) ;; *) sed -n 's/^#   //p' "$0" >&2; exit 2 ;; esac
 D=tolino-vision3hd
 pin() { sed -n "s/^ARG $1=//p" "$P/Dockerfile" | head -n 1; }
 die() { echo "test-reader-qemu: $*" >&2; exit 1; }
@@ -169,11 +172,12 @@ first_start() {
 	mkdir -p "$Q/usr/local/sbin" "$Q/etc/init.d" "$Q/etc/glassine"
 	install -m 755 "$P/scripts/test-first-start-qemu-agent.sh" "$Q/usr/local/sbin/qtest-first-start"
 	install -m 755 "$P/scripts/test-reader-qemu-agent.sh" "$Q/usr/local/sbin/qtest-reader"
+	install -m 755 "$P/scripts/test-reader-qemu-update-agent.sh" "$Q/usr/local/sbin/qtest-update"
 	cat > "$Q/etc/init.d/qtest-first-start" <<'SH'
 #!/sbin/openrc-run
 # scripts/test-reader-qemu.sh: the checks, once the system is up
 depend() { after *; }
-start() { setsid sh -c '/usr/local/sbin/qtest-reader; exec /usr/local/sbin/qtest-first-start' </dev/null >/dev/console 2>&1 & }
+start() { setsid sh -c '/usr/local/sbin/qtest-update; /usr/local/sbin/qtest-reader; exec /usr/local/sbin/qtest-first-start' </dev/null >/dev/console 2>&1 & }
 SH
 	chmod 755 "$Q/etc/init.d/qtest-first-start"
 	# the invented waveform of the emulated eMMC (test-reader-qemu-container.sh)
@@ -190,6 +194,10 @@ RUN cp /etc/glassine-bootimg/health.d/40-glassine-desktop /etc/glassine/qtest-he
     && sed -i 's/^ACCEPT_AFTER=.*/ACCEPT_AFTER=40/' /etc/glassine/deploy.conf \
     && { grep -qx ACCEPT_AFTER=40 /etc/glassine/deploy.conf || echo ACCEPT_AFTER=40 >> /etc/glassine/deploy.conf; } \
     && ln -s /etc/init.d/qtest-first-start /etc/runlevels/default/qtest-first-start
+
+# what the update test updates to: the same system with one file more
+FROM qtest-reader AS qtest-reader-second
+RUN touch /usr/share/glassine/qtest-second-base
 DF
 	} > "$O/Dockerfile"
 	tick
@@ -256,10 +264,41 @@ PY
 	has boot2 'QTEST ok .* accepted by the boot-success step' "the deployment was accepted"
 }
 
+# after first_start, on its emulated storage: an update to a second base, and back
+update() {
+	echo "== an update without erasing, and back"
+	tick
+	docker buildx build -q --platform linux/arm/v7 --build-arg DEVICE=$D --build-arg LOCK="${LOCK:-check}" \
+		--build-context qtest="$Q" --target qtest-reader-second -f "$O/Dockerfile" -o "type=tar,dest=$O/base2.tar" "$P" \
+		> "$O/build-base2.out" 2>&1 || { tail -40 "$O/build-base2.out" >&2; die "the second base's build failed"; }
+	n=0
+	while :; do
+		rc=0
+		"$P/scripts/materialize" --build-info "$O/info" --no-parent "$O/base2.tar" "$K" $D "$O/artifacts" > "$O/materialize2.out" 2>&1 || rc=$?
+		[ $rc = 4 ] && [ $n -lt 360 ] || break
+		sleep 10; n=$((n + 1))
+	done
+	[ $rc = 0 ] || { cat "$O/materialize2.out" >&2; die "the second materialize failed (exit $rc)"; }
+	rm -f "${O:?}/base2.tar"
+	BASE2=$(sed -n 's/^materialize: build .*: base \([^ ]*\) (new).*/\1/p' "$O/materialize2.out")
+	[ -n "$BASE2" ] && [ "$BASE2" != "$BASE" ] || die "no second base in $O/materialize2.out"
+	docker run --rm --privileged -e BASE2="$BASE2" -e STREAM="artifacts/$D/bases/$BASE2/base.btrfs.zst" -v "$O":/o -v "$C":/c.sh:ro \
+		"$ALPINE" sh /c.sh put || die "the second base could not be put on the emulated storage"
+	own
+	tock "second base"
+	for n in 1 2 3; do
+		echo "--- update, start $n"; tick
+		run "update$n" first.cpio.gz "$CMD" emmc.img
+		own; show "update$n"; tock "update, start $n"
+	done
+	has update3 'QTEST update test done' "the update and the way back ran to the end"
+}
+
 case $what in
 memory) memory ;;
 first-start) first_start ;;
-all) memory; first_start ;;
+update) first_start; update ;;
+all) memory; first_start; update ;;
 esac
 pass=$(cat "$O"/*.log | grep -ac '^QTEST ok' || true)
 fail=$(cat "$O"/*.log | grep -ac '^QTEST FAIL' || true)
