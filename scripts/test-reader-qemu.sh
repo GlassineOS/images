@@ -17,11 +17,18 @@
 #                 and command line: the first start grows the pool, formats partition 4,
 #                 selects the deployment and restarts; it boots, reads the waveform and
 #                 is accepted
+#   hibernate     after first-start, on a copy of its storage, as an SD card
+#                 (scripts/test-reader-qemu-hibernate-agent.sh): the swap file is made;
+#                 a hibernate powers off and a new QEMU resumes the session (boot id,
+#                 a process's memory and open files), twice; a normal restart; a start
+#                 with glassine.noresume, and one after another deployment was selected
+#                 while powered off, cancel the image and boot; a power cut while the
+#                 image is written boots as usual
 #   update        after first-start: a second base is received and staged as an update
 #                 (scripts/test-reader-qemu-update-agent.sh): account, setting and files
 #                 stay, then back to the first deployment
 #
-#   scripts/test-reader-qemu.sh [memory|first-start|update]      default: all
+#   scripts/test-reader-qemu.sh [memory|first-start|hibernate|update]      default: all
 #   exit 0 = every QTEST check passed
 #
 # Needs docker (buildx with arm/v7 emulation, privileged containers), python3, git and
@@ -33,7 +40,7 @@ set -eu
 P=$(cd "$(dirname "$0")/.." && pwd)
 O=$P/.out/test-reader-qemu
 what=${1:-all}
-case $what in all|memory|first-start|update) ;; *) sed -n 's/^#   //p' "$0" >&2; exit 2 ;; esac
+case $what in all|memory|first-start|hibernate|update) ;; *) sed -n 's/^#   //p' "$0" >&2; exit 2 ;; esac
 D=tolino-vision3hd
 pin() { sed -n "s/^ARG $1=//p" "$P/Dockerfile" | head -n 1; }
 die() { echo "test-reader-qemu: $*" >&2; exit 1; }
@@ -71,14 +78,18 @@ tail -n 1 "$O/kit.out"
 KREL=$(cat "$O/kit/krel")
 tock "generic kernel"
 
-# run NAME INITRD CMDLINE EMMC: one boot until QEMU exits (-no-reboot)
+# run NAME INITRD CMDLINE EMMC [DOCKER-OPTION]: one boot until QEMU exits (-no-reboot).
+# The limit's signal alone doesn't show in the exit status (QEMU exits 0 on it, and
+# busybox's timeout passes that on): the log says it. CARD: QEMU's options for the storage,
+# else the eMMC
 run() {
 	rc=0
-	docker run --rm -v "$O":/o "$ALPINE" sh -c "apk add -q --no-progress qemu-system-arm >/dev/null && \
+	card=${CARD:-"-drive if=none,id=e,file=/o/$4,format=raw -device emmc,drive=e,boot-partition-size=1048576"}
+	docker run --rm ${5:-} -v "$O":/o "$ALPINE" sh -c "apk add -q --no-progress qemu-system-arm >/dev/null && \
 		timeout $TO qemu-system-arm -M virt,highmem=off -cpu cortex-a15 -smp 2 -m 512 -nographic -no-reboot -nic none \
 		-kernel /o/kit/Image -initrd /o/$2 -append '$3 console=ttyAMA0' \
-		-device sdhci-pci -drive if=none,id=e,file=/o/$4,format=raw \
-		-device emmc,drive=e,boot-partition-size=1048576" > "$O/$1.log" 2>&1 || rc=$?
+		-device sdhci-pci $card" > "$O/$1.log" 2>&1 || rc=$?
+	! grep -aq 'qemu-system-arm: terminating on signal' "$O/$1.log" || rc=124
 	if [ $rc = 0 ]; then echo "QTEST ok $1: the machine restarted or powered off by itself" >> "$O/$1.log"
 	else echo "QTEST FAIL $1: QEMU exit $rc (124: the limit of $TO s)" >> "$O/$1.log"; fi
 }
@@ -173,11 +184,13 @@ first_start() {
 	install -m 755 "$P/scripts/test-first-start-qemu-agent.sh" "$Q/usr/local/sbin/qtest-first-start"
 	install -m 755 "$P/scripts/test-reader-qemu-agent.sh" "$Q/usr/local/sbin/qtest-reader"
 	install -m 755 "$P/scripts/test-reader-qemu-update-agent.sh" "$Q/usr/local/sbin/qtest-update"
+	install -m 755 "$P/scripts/test-reader-qemu-hibernate-agent.sh" "$Q/usr/local/sbin/qtest-hibernate"
+	install -m 644 "$P/scripts/test-reader-qemu-marker.py" "$Q/usr/local/sbin/qtest-marker.py"
 	cat > "$Q/etc/init.d/qtest-first-start" <<'SH'
 #!/sbin/openrc-run
 # scripts/test-reader-qemu.sh: the checks, once the system is up
 depend() { after *; }
-start() { setsid sh -c '/usr/local/sbin/qtest-update; /usr/local/sbin/qtest-reader; exec /usr/local/sbin/qtest-first-start' </dev/null >/dev/console 2>&1 & }
+start() { setsid sh -c 'grep -qw qtest.hibernate /proc/cmdline && exec /usr/local/sbin/qtest-hibernate; /usr/local/sbin/qtest-update; /usr/local/sbin/qtest-reader; exec /usr/local/sbin/qtest-first-start' </dev/null >/dev/console 2>&1 & }
 SH
 	chmod 755 "$Q/etc/init.d/qtest-first-start"
 	# the invented waveform of the emulated eMMC (test-reader-qemu-container.sh)
@@ -264,6 +277,78 @@ PY
 	has boot2 'QTEST ok .* accepted by the boot-success step' "the deployment was accepted"
 }
 
+# the lines of a boot's log that tell of a hibernate
+pm() { grep -a 'PM: .*\(Wrote\|Read\) [0-9]* kbytes\|glassine-hibernate:\|resuming the hibernated\|hibernated session\|reboot: \(Power down\|Restarting\)\|PM: .*[Ee]rror\|PM: .*[Ff]ail\|PM: Not enough' "$O/$1.log" | sed 's/\r$//; s/^/    /'; }
+hibstate() { docker run --rm --privileged -v "$O":/o -v "$C":/c.sh:ro "$ALPINE" sh /c.sh hib state; }
+# hibstart N CMDLINE END [STATE]: start N of the hibernate part; the log says how it
+# ended (END: off, restart), and STATE is what the eMMC then holds
+hibstart() {
+	echo "--- hibernate, start $1"; tick
+	run "hib$1" first.cpio.gz "$2" hib.img
+	own
+	case $3 in off) has "hib$1" 'reboot: Power down' "the machine powered off" ;; restart) has "hib$1" 'reboot: Restarting system' "the machine restarted" ;; esac
+	if [ -n "${4:-}" ]; then
+		s=$(hibstate) || s='the eMMC could not be read'
+		if [ "$s" = "$4" ]; then echo "QTEST ok hib$1: powered off, the eMMC has $4"
+		else echo "QTEST FAIL hib$1: powered off, the eMMC has $4 (got: $s)"; fi >> "$O/hib$1.log"
+	fi
+	show "hib$1"; pm "hib$1"; tock "hibernate, start $1"
+}
+
+# after first_start, on a copy of its emulated storage
+hibernate() {
+	echo "== hibernation"
+	cp --sparse=always "$O/emmc.img" "$O/hib.img"
+	# The eMMC's user area as an SD card, not as QEMU's eMMC: that one aborts QEMU
+	# (hw/sd/sd.c sd_mode, seen with 11.0.5 and in its current source) on the first command
+	# after the guest put it to sleep, which the kernel does for a hibernate. Same driver,
+	# device names and partitions; no boot areas, which a hibernate doesn't touch
+	CARD="-drive if=none,id=e,driver=raw,offset=2097152,size=4294967296,file.filename=/o/hib.img -device sd-card,drive=e"
+	HC="$CMD qtest.hibernate"
+	waiting='sig=S1SUSPEND guard=yes'
+	hibstart 1 "$HC" off "$waiting"
+	has hib1 'PM: .*Wrote [0-9]* kbytes' "the image was written"
+	hibstart 2 "$HC" off "$waiting"
+	has hib2 'resuming the hibernated session' "the initramfs resumed the image"
+	hibstart 3 "$HC" restart 'sig=SWAPSPACE2 guard=no'
+	has hib3 'resuming the hibernated session' "the initramfs resumed the second image"
+	hibstart 4 "$HC" off "$waiting"
+	hibstart 5 "$HC glassine.noresume" restart
+	hibstart 6 "$HC" off "$waiting"
+	docker run --rm --privileged -v "$O":/o -v "$C":/c.sh:ro "$ALPINE" sh /c.sh hib select ||
+		echo "QTEST FAIL hib6: the host selected the first deployment" >> "$O/hib6.log"
+	# start 7 ends with the power cut: the machine is killed while the image is written
+	echo "--- hibernate, start 7 (the power is cut while the image is written)"; tick
+	cut=qtest-reader-cut-$$
+	rm -f "$O/hib7.log"
+	run hib7 first.cpio.gz "$HC" hib.img "--name $cut" &
+	n=0
+	until grep -aq 'PM: .*Image saving progress: *[2-5]0%' "$O/hib7.log" 2>/dev/null; do
+		kill -0 $! 2>/dev/null && [ $n -lt $((TO * 5)) ] || break
+		sleep 0.2; n=$((n + 1))
+	done
+	docker kill "$cut" >/dev/null 2>&1 || :
+	wait $! || :
+	own
+	# the kill is this start's end: run's own verdict on it doesn't count
+	sed -i '/^QTEST ok hib7: the machine\|^QTEST FAIL hib7: QEMU exit/d' "$O/hib7.log"
+	if grep -aq 'Image saving progress: *[2-5]0%' "$O/hib7.log" &&
+		! grep -aq 'PM: .*Wrote [0-9]* kbytes\|reboot: Power down\|Image saving progress: *100%' "$O/hib7.log"; then
+		echo "QTEST ok hib7: the power was cut while the image was being written"
+	else echo "QTEST FAIL hib7: the power was cut while the image was being written"; fi >> "$O/hib7.log"
+	s=$(hibstate) || s='the eMMC could not be read'
+	if [ "$s" = 'sig=SWAPSPACE2 guard=yes' ]; then echo "QTEST ok hib7: the half-written image is not marked as one"
+	else echo "QTEST FAIL hib7: the half-written image is not marked as one (got: $s)"; fi >> "$O/hib7.log"
+	show hib7; pm hib7; tock "hibernate, start 7"
+	hibstart 8 "$HC" off
+	has hib8 'QTEST hibernate test done' "the hibernate test ran to the end"
+	docker run --rm --privileged -v "$O":/o -v "$C":/c.sh:ro "$ALPINE" sh /c.sh hib check > "$O/hibcheck.log" 2>&1 ||
+		echo "QTEST FAIL after the hibernates: the disk check ran" >> "$O/hibcheck.log"
+	own
+	cat "$O/hibcheck.log"
+	CARD=''
+}
+
 # after first_start, on its emulated storage: an update to a second base, and back
 update() {
 	echo "== an update without erasing, and back"
@@ -297,8 +382,9 @@ update() {
 case $what in
 memory) memory ;;
 first-start) first_start ;;
+hibernate) first_start; hibernate ;;
 update) first_start; update ;;
-all) memory; first_start; update ;;
+all) memory; first_start; hibernate; update ;;
 esac
 pass=$(cat "$O"/*.log | grep -ac '^QTEST ok' || true)
 fail=$(cat "$O"/*.log | grep -ac '^QTEST FAIL' || true)

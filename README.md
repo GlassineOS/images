@@ -428,7 +428,7 @@ initramfs.
 
 The Tolino Vision 3 HD has a memory system of its own for the installer
 ([docs/ramenv.md](docs/ramenv.md#the-e-readers-memory-system)); `scripts/test-reader-qemu.sh`
-tests it and the Reader's first start in an emulated 32-bit machine.
+tests it, the Reader's first start, hibernation and an update in an emulated 32-bit machine.
 
 A boot image that runs from RAM and serves the device's whole storage to a computer over
 USB: read-only for the backup before an install, and writable only in the ranges the

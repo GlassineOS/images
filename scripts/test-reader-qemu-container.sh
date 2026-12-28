@@ -13,6 +13,10 @@
 #            wants a power of 2) with the Reader's MBR; in the protected area an invented
 #            waveform. With POOL set: the release's images written as the installer does
 #   check N  privileged, read-only: the eMMC after boot N of the first start
+#   hib W    privileged: the eMMC of the hibernate part (/o/hib.img). state: what a
+#            powered-off hibernate left, read without mounting; select: the deployment
+#            in /o/dep selected in state/deploy, as a change while the image waits;
+#            check: both file systems, and nothing before partition 3 written
 # Environment: POOL, BOOTIMG (under /r), BASE, KREL (check).
 set -eu
 MIB=1048576
@@ -42,7 +46,7 @@ kit)
 	cp /tmp/k/boot/vmlinuz-"$rel" /o/kit/Image
 	echo "$rel" > /o/kit/krel
 	M=/tmp/k/lib/modules/$rel
-	for m in sdhci_pci mmc_block ext4 crc32c_generic crc32c btrfs overlay configfs libcomposite usb_f_fs dummy_hcd; do
+	for m in sdhci_pci mmc_block ext4 crc32c_generic crc32c btrfs overlay configfs libcomposite usb_f_fs dummy_hcd zram; do
 		modprobe -d /tmp/k -S "$rel" --show-depends $m 2>/dev/null | sed -n 's/^insmod \([^ ]*\).*/\1/p' || :
 	done | awk '!seen[$0]++' | while read -r k; do
 		p=${k#*/lib/modules/"$rel"/}; p=${p%.xz}; p=${p%.zst}
@@ -139,6 +143,45 @@ check)
 	umount /u; losetup -d "$l"
 	[ "$N" != 1 ] || echo "$dep" > /o/dep
 	;;
+hib)
+	W=$2 F=/o/hib.img
+	apk add -q --no-progress btrfs-progs e2fsprogs e2fsprogs-extra losetup >/dev/null
+	for i in $(seq 0 31); do [ -e /dev/loop$i ] || mknod /dev/loop$i b 7 $i; done
+	part() { losetup -f --show $3 -o $((B + $1 * 512)) --sizelimit $(($2 * 512)) $F; }
+	case $W in
+	state)
+		l=$(part $P4 $((END - P4)) -r)
+		f=/media/glassine/swap/hibernate
+		b=$(debugfs -R "bmap $f 0" "$l" 2>/dev/null)
+		g=no; [ -z "$(debugfs -R "cat $f.guard" "$l" 2>/dev/null)" ] || g=yes
+		s=$(dd if="$l" bs=1 skip=$((b * 4096 + 4086)) count=10 status=none | tr -d '\000')
+		losetup -d "$l"
+		echo "sig=$s guard=$g"
+		;;
+	select)
+		l=$(part $P3 $P3N '')
+		mkdir -p /s && mount -t btrfs "$l" /s
+		sed -i "s/^candidate=.*/candidate=$(cat /o/dep)/; s/^tries=.*/tries=2/" /s/state/deploy
+		grep -q '^candidate=' /s/state/deploy || echo "candidate=$(cat /o/dep)" >> /s/state/deploy
+		grep -q '^tries=' /s/state/deploy || echo tries=2 >> /s/state/deploy
+		echo "    state/deploy while powered off: $(tr '\n' ' ' < /s/state/deploy)"
+		umount /s; losetup -d "$l"
+		;;
+	check)
+		set +e
+		[ "$(head -c $((B + 40960 * 512)) $F | sha256sum | cut -c1-64)" = "$(v low /o/emmc.img.info)" ] &&
+			[ "$(area $F 40960 131072 | sha256sum | cut -c1-64)" = "$(v boot /o/emmc.img.info)" ] &&
+			[ "$(area $F 0 1 | sha256sum | cut -c1-64)" = "$(v mbr /o/emmc.img.info)" ]
+		res $? "after the hibernates: boot areas, MBR and partitions 1 and 2 untouched"
+		l=$(part $P3 $P3N -r)
+		btrfs check --readonly "$l" > /tmp/c 2>&1; res $? "after the hibernates: the system partition (btrfs) is clean"
+		losetup -d "$l"
+		l=$(part $P4 $((END - P4)) -r)
+		e2fsck -fn "$l" > /tmp/c 2>&1; res $? "after the hibernates: partition 4 (ext4) is clean"
+		losetup -d "$l"
+		;;
+	esac
+	;;
 *)
-	echo "usage: $0 kit|emmc FILE|put|check N" >&2; exit 2 ;;
+	echo "usage: $0 kit|emmc FILE|put|check N|hib state|select|check" >&2; exit 2 ;;
 esac
