@@ -25,6 +25,10 @@
 #   RECOVERY_TOOL_LIMIT     seconds a glassine-deploy run may take (default 900)
 #   RECOVERY_USB_SERIAL     yes: a USB serial function (ttyGS0) next to the vendor one
 #   RECOVERY_TTYS           terminals the menu runs on (/dev names; console = /dev/console)
+#   RECOVERY_LABEL          this recovery's own partition (GPT name)
+#   RECOVERY_OTHER_NAME, RECOVERY_OTHER_LABEL, RECOVERY_OTHER_REASON   the other system
+#                           whose recovery this one hands over to: its name as shown, its
+#                           recovery's partition, the reboot reason that starts it
 #   RECOVERY_SCREEN         epd: the screen (the panel through glassine-epdd, touch and the
 #                           power key; /lib/glassine-recovery/screen reads its own keys)
 /bin/busybox mkdir -p /bin /proc /sys /dev /run /tmp
@@ -44,6 +48,7 @@ RECOVERY=''
 [ -r /etc/glassine/recovery.version ] && RECOVERY=1
 RECOVERY_SYSTEM_LABEL='' RECOVERY_USERDATA_LABEL='' RECOVERY_USERDATA_PREFIX=media/glassine
 RECOVERY_IDLE=600 RECOVERY_TOOL_LIMIT='' RECOVERY_USB_SERIAL='' RECOVERY_TTYS='' RECOVERY_SCREEN=''
+RECOVERY_LABEL='' RECOVERY_OTHER_NAME='' RECOVERY_OTHER_LABEL='' RECOVERY_OTHER_REASON=''
 [ -r /etc/glassine/ramenv.conf ] && . /etc/glassine/ramenv.conf
 log "starting ($(uname -r))${RECOVERY:+, the recovery}"
 [ -n "$RAMENV_DISKS" ] || leave "no RAMENV_DISKS in /etc/glassine/ramenv.conf"
@@ -103,6 +108,22 @@ if [ -n "$RECOVERY" ]; then
 		--idle "$RECOVERY_IDLE" --connect-wait "$RECOVERY_IDLE"
 	[ -n "$RECOVERY_TOOL_LIMIT" ] && set -- "$@" --tool-limit "$RECOVERY_TOOL_LIMIT"
 	for p in $sysp $udp; do set -- "$@" --deploy-part "$p"; done
+	# the other system's recovery: offered only while this recovery has a partition of
+	# its own with an image in it, and the other's holds another image. Without that
+	# the boot loader starts this recovery from the other's partition (or there is
+	# nothing to start), and a hand-over would come back here.
+	head_of() {	# head_of PARTITION: its boot image header, as a sum; nothing without one
+		[ -n "$1" ] && [ "$(dd if="/dev/$1" bs=8 count=1 2>/dev/null | tr -d '\0')" = 'ANDROID!' ] || return 0
+		dd if="/dev/$1" bs=4096 count=1 2>/dev/null | sha256sum | cut -c1-64
+	}
+	if [ -n "$RECOVERY_OTHER_NAME" ] && [ -n "$RECOVERY_OTHER_REASON" ]; then
+		own=$(head_of "$(part "$RECOVERY_LABEL")") oth=$(head_of "$(part "$RECOVERY_OTHER_LABEL")")
+		if [ -n "$own" ] && [ -n "$oth" ] && [ "$own" != "$oth" ]; then
+			echo "$RECOVERY_OTHER_NAME" > /etc/glassine/other-recovery
+			set -- "$@" --other-recovery "$RECOVERY_OTHER_REASON"
+			log "the recovery of $RECOVERY_OTHER_NAME is in $RECOVERY_OTHER_LABEL"
+		else log "no recovery of $RECOVERY_OTHER_NAME to hand over to"; fi
+	fi
 fi
 
 G=/sys/kernel/config/usb_gadget/glassine-ramenv

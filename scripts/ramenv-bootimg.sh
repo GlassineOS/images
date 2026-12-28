@@ -48,6 +48,13 @@ max=$(val RAMENV_IMAGE_MAX $C)
 echo "$max" | grep -qx '[0-9]\{1,\}' || die "ramenv.conf has no RAMENV_IMAGE_MAX (the boot loader's download limit, bytes)"
 rec=$(val RAMENV_RECOVERY_SIZE $C)
 echo "$rec" | grep -qx '[0-9]\{1,\}' || die "ramenv.conf has no RAMENV_RECOVERY_SIZE (the recovery partition, bytes)"
+key=RAMENV_RECOVERY_SIZE
+# the recovery may have a partition of its own, smaller than the one the RAM environment
+# is written to; it has to fit both (an installation may write it to either)
+if [ "$ROLE" = recovery ] && own=$(val RECOVERY_SIZE $C) && [ -n "$own" ]; then
+	echo "$own" | grep -qx '[0-9]\{1,\}' || die "RECOVERY_SIZE is not a number of bytes (is: $own)"
+	[ "$own" -ge "$rec" ] || { rec=$own; key=RECOVERY_SIZE; }
+fi
 [ -z "$(tail -c 1 $T/board.conf)" ] || die "board.conf doesn't end with a newline"
 # the recovery's screen (docs/recovery.md, "The screen"): its device data seed is the
 # board's DEVICE_PART
@@ -65,7 +72,7 @@ ID=${1#ID=}; SIZE=${2#SIZE=}; SHA=${3#SHA=}
 echo "$ID" | grep -qx '[0-9a-f]\{16\}' || die "the packer printed no ID: $r"
 [ "$SIZE" = "$(stat -c %s /tmp/ramenv.img)" ] || die "the packer's SIZE isn't the file's"
 [ "$SIZE" -le "$max" ] || die "the image is $SIZE bytes, above RAMENV_IMAGE_MAX $max"
-[ "$SIZE" -le "$rec" ] || die "the image is $SIZE bytes, above RAMENV_RECOVERY_SIZE $rec (the recovery partition)"
+[ "$SIZE" -le "$rec" ] || die "the image is $SIZE bytes, above $key $rec (the recovery partition)"
 O=/out/$ROLE
 mkdir -p $O
 mv /tmp/ramenv.img "$O/$ID.img"

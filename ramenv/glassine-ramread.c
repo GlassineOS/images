@@ -43,6 +43,8 @@
  *     --deploy-part NAME  a partition (a /sys/block name) DEPLOY's operations may
  *                         write through the file systems on it; repeatable
  *     --tool-limit S      a tool running longer is stopped (default 900)
+ *     --other-recovery R  REBOOT target 2 restarts with the reason R: the recovery of
+ *                         the other system on this device (default: refused)
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -112,7 +114,8 @@ enum {
 			     * names it and what the operation does */
 	ST_TOOL = 10,       /* (v3) the tool failed: the payload is its exit code and output */
 };
-enum { REBOOT_NORMAL = 0, REBOOT_BOOTLOADER = 1 };
+enum { REBOOT_NORMAL = 0, REBOOT_BOOTLOADER = 1,
+       REBOOT_OTHER_RECOVERY = 2 }; /* (v3, with --other-recovery) the other system's recovery */
 
 #define ALIGN 512u
 #define MAX_READ (16u << 20)
@@ -640,6 +643,11 @@ static uint16_t parse_ranges(char *t, size_t len, struct range *rg, int *n, char
 	return ST_OK;
 }
 
+#ifdef GLASSINE_RECOVERY
+/* the reboot reason that starts the other system's recovery; NULL: none here */
+static const char *g_other_reason;
+#endif
+
 /* the reboot itself; the unit test replaces it */
 static void (*g_reboot)(int target);
 
@@ -648,6 +656,10 @@ static void do_reboot(int target)
 	sync();
 	if (target == REBOOT_BOOTLOADER)
 		syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, "bootloader");
+#ifdef GLASSINE_RECOVERY
+	if (target == REBOOT_OTHER_RECOVERY && g_other_reason)
+		syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, g_other_reason);
+#endif
 	reboot(RB_AUTOBOOT);
 }
 
@@ -1492,12 +1504,17 @@ static int handle(int in, int out, const uint8_t b[REQ_SIZE])
 	case OP_WRITE: return op_write(in, out, &r) < 0 ? -1 : 1;
 	case OP_DISARM: return op_disarm(out, &r) < 0 ? -1 : 1;
 	case OP_REBOOT:
+#ifdef GLASSINE_RECOVERY
+		if (r.version >= PROTO_V3 && r.index == REBOOT_OTHER_RECOVERY) {
+			if (!g_other_reason) return reply(out, &r, ST_BAD_REQUEST, "no other system's recovery on this device") < 0 ? -1 : 1;
+		} else
+#endif
 		if (r.index != REBOOT_NORMAL && r.index != REBOOT_BOOTLOADER)
 			return reply(out, &r, ST_BAD_REQUEST, "reboot target is 0 (normal) or 1 (boot loader)") < 0 ? -1 : 1;
 		/* nothing stays writable across a reboot, even without DISARM */
 		disarm_all();
 		if (reply(out, &r, ST_OK, NULL) < 0) return -1;
-		say("reboot (%s) asked by the computer", r.index ? "boot loader" : "normal");
+		say("reboot (%s) asked by the computer", r.index == REBOOT_NORMAL ? "normal" : r.index == REBOOT_BOOTLOADER ? "boot loader" : "the other system's recovery");
 		usleep(300000); /* let the answer leave */
 		g_reboot((int)r.index);
 		return 0;
@@ -1727,7 +1744,8 @@ static void usage(void)
 	fprintf(stderr, "usage: glassine-ramread (--ffs DIR | --stream DEV) --disk PATTERN... [--ready FILE] [--watchdog DEV]\n"
 			"         [--watchdog-timeout S] [--connect-wait S] [--idle S] [--op-limit S] [--disk-wait S]\n");
 #ifdef GLASSINE_RECOVERY
-	fprintf(stderr, "         --tools DIR [--socket PATH] [--deploy-part NAME]... [--tool-limit S]\n");
+	fprintf(stderr, "         --tools DIR [--socket PATH] [--deploy-part NAME]... [--tool-limit S]\n"
+			"         [--other-recovery REASON]\n");
 #endif
 	exit(2);
 }
@@ -1757,6 +1775,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--tools")) g_tools = argv[++i];
 		else if (!strcmp(a, "--socket")) sock = argv[++i];
 		else if (!strcmp(a, "--tool-limit")) g_tool_limit = num(argv[++i]);
+		else if (!strcmp(a, "--other-recovery") && *v) g_other_reason = argv[++i];
 		else if (!strcmp(a, "--deploy-part") && g_ndparts < MAX_DEPLOY_PARTS && strlen(v) < 64 && !strchr(v, '/'))
 			snprintf(g_dpart[g_ndparts++], 64, "%s", argv[++i]);
 #endif
