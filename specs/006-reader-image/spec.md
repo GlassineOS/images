@@ -5,8 +5,9 @@
 and boot image, the release for the installer (system partition, boot image, memory
 system) and the waveform service (scenario 5). Shown only in an emulator, with a generic
 kernel: the first start from the installer's layout, the memory system's init with a
-stand-in program, the waveform service on an invented image. Not yet: anything of this on
-the device, updates, the channel.
+stand-in program, the waveform service on an invented image, an update and the way back,
+hibernation and resume. Not yet: anything of this on the device, updates from the channel,
+the channel.
 **Builds on:** [001-base-build](../001-base-build/spec.md),
 [002-base-boot-acceptance](../002-base-boot-acceptance/spec.md),
 [003-kernel-outputs-registry](../003-kernel-outputs-registry/spec.md) · **Interfaces
@@ -91,6 +92,28 @@ the other devices have, at a size that can be read and tapped on this screen.
 **When** the device has no Bluetooth, sound or pen,
 **Then** the settings and the bar don't offer them, and what serves only them isn't installed.
 
+### Scenario 8 – Off, and back where one was (P1)
+
+**Given** a Reader with programs running and files open,
+**When** it hibernates,
+**Then** it powers off completely. The next start brings the same session back: the same
+programs with what they held in memory and their open files. This works again and again,
+and a normal restart later is a normal restart.
+
+### Scenario 9 – A session that must not come back (P1)
+
+**Given** a hibernated Reader,
+**When** it is started with `glassine.noresume`, or another deployment has been selected
+since,
+**Then** the saved session is discarded, the start says why, the device starts afresh and
+nothing the person had saved is lost.
+
+### Scenario 10 – Power lost on the way to sleep (P1)
+
+**Given** a Reader that is writing its session to storage,
+**When** the power is lost before it has finished,
+**Then** the next start is an ordinary one, with the person's files intact.
+
 ## Requirements
 
 ### The image
@@ -130,6 +153,20 @@ the other devices have, at a size that can be read and tapped on this screen.
 - **FR-010**: Books are on the person's partition, which no update writes to beyond the
   update room of boot spec 015.
 
+### Hibernation
+
+- **FR-020**: Hibernation is on. The session is saved to a swap file of half the RAM on the
+  person's partition, which the system makes by itself after a start. That room is not
+  available for books.
+- **FR-021**: Saving, resuming and discarding are GlassineOS/boot's (`glassine-hibernate`
+  and the initramfs's resume step, as on other devices). This target only turns it on; the
+  base and the initramfs carry the tools they need.
+- **FR-022**: No picture is prepared for the next start: the panel keeps what it showed
+  without power, nothing draws before the session is back, and the device has no splash
+  store.
+- **FR-023**: The kernel is built with hibernation, and its drivers set their hardware up
+  again after a resume. Without the former, hibernating is refused and nothing changes.
+
 ### Updates
 
 - **FR-011**: The target has its own signed channel, made and published by the same
@@ -167,6 +204,9 @@ the other devices have, at a size that can be read and tapped on this screen.
   position, decides the layout. It is read from the bootloader before the layout is
   written.
 
+- **Room for the session.** The swap file takes 256 MiB of the person's partition of about
+  2 GB, which SC-003 didn't count. Either SC-003 gives way, or the file is made smaller.
+
 ## Out of scope
 
 - Keeping the vendor's system beside ours; pen input; the desktop on this device.
@@ -180,3 +220,6 @@ the other devices have, at a size that can be read and tapped on this screen.
 - **SC-003**: Two bases and an update fit on the 4 GB device with at least 2 GB left for
   books.
 - **SC-004**: A search of every published file for this unit's data finds nothing.
+- **SC-005**: On the device, a hibernated session is back after the next start with screen,
+  touch, light and Wi-Fi working. The emulator shows the storage and software side only
+  (Scenarios 8 to 10): none of the device's drivers or its power chip runs there.
