@@ -24,5 +24,5 @@ adwaita-icon-theme
 font-dejavu
 gsettings-desktop-schemas
 
-# not here: the e-ink daemon (glassine-epdd) isn't published for armv7 yet (spec 006,
-# FR-004); the panel's kernel driver draws meanwhile (the device's display.conf)
+# not here: the e-ink daemon. Which build of it a reader needs depends on its panel, so the
+# device's stage installs it (the Tolino's: glassine-epdd-controller)

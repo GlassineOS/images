@@ -9,8 +9,8 @@ initramfs and boot image artifacts. It doesn't make a base yet (a Btrfs subvolum
 its send stream). Most of GlassineOS's own software isn't packaged yet either, so the tree isn't a usable system.
 The Reader (the Tolino Vision 3 HD, [specs/006](specs/006-reader-image/spec.md)) builds its
 tree, kernel, device tree, initramfs and boot image, none of them tried as built on the
-device yet. The kernel drives its panel, so it has no e-ink daemon; it can't take kernel
-updates. A release for the
+device yet. Its panel is drawn by the e-ink daemon over the kernel's driver (`glassine-epdd-controller`);
+it can't take kernel updates. A release for the
 installer (system partition, boot image, memory system) can be made
 ([docs/artifacts.md](docs/artifacts.md#releases)); its first start has run only in an
 emulator.
@@ -41,7 +41,7 @@ architecture's registry key.
 | `eink` | any e-ink device, on `desktop`: the panel daemons (`glassine-epdd`, `glassine-epdd-desktop`, which the session starts), the keyboard's English suggestions (`glassine-predict-model-en`, until `glassine-predict-judge`, which it needs, builds for x86-64 again), and compressed swap with background-app parking (enabled at boot) |
 | `device-onyx-noteair` | the Onyx Boox Note Air's packages and system configuration, and its `targets/onyx-noteair/board.conf` as `/etc/glassine-bootimg/board.conf` (the board keys the booted system reads) |
 | `device-uefi-pc` | a generic x86-64 PC that boots by UEFI, on `desktop` (no e-ink; `/etc/glassine/display.conf` says `kind=drm`, so the session starts no panel daemon): the EFI system partition's tools (`dosfstools`), the firmware's boot entries (`efibootmgr`), the power button (busybox's `acpid`, enabled at boot), a start with no text on the console (`quiet` and no `console=`: OpenRC runs through `glassine-rc`, its output in `/var/log/rc.log`, and no getty on the first console, `scripts/quiet-console.sh`), glassine-deploy's `deploy.conf` and `targets/uefi-pc/board.conf` as `/etc/glassine-bootimg/board.conf`, both naming the installer's partitions (`glassine-system`, `glassine-userdata`); the `deploy.conf`'s `KEEP_UPDATES` is derived at the build from the installer's `devices/uefi-pc.toml` (`[data_partition] keep_updates`, `scripts/keep-updates.sh`; `installer-src`, below). Its kernel is `kernel-stable` (below), which also carries the firmware: the base has none |
-| `device-tolino-vision3hd` | the Tolino Vision 3 HD, on `reader`: glassine-deploy's `deploy.conf`, the clock from the network (`ntpd`) and `targets/tolino-vision3hd/board.conf` as `/etc/glassine-bootimg/board.conf`. Its kernel is `kernel-imx6sl`, without firmware. A sysinit service (`glassine-panel-waveform`) reads this unit's panel waveform from the eMMC's protected area into RAM before the display driver loads. |
+| `device-tolino-vision3hd` | the Tolino Vision 3 HD, on `reader`: glassine-deploy's `deploy.conf`, the clock from the network (`ntpd`) and `targets/tolino-vision3hd/board.conf` as `/etc/glassine-bootimg/board.conf`. Its kernel is `kernel-imx6sl`, without firmware. A sysinit service (`glassine-panel-waveform`) reads this unit's panel waveform from the eMMC's protected area into RAM before the display driver loads. The panel daemon draws the panel (`glassine-epdd-controller`; `epd.conf`, `input-epd.conf`, KOReader's line in `eink.conf`, `sway.d`). |
 | `device-example` | a made-up device for testing: CI checks that it builds on the generic stages unchanged. Never shipped |
 | `installer-src` | (a source, not in the tree) GlassineOS/installer at the commit pinned in the Dockerfile (`INSTALLER_COMMIT`): the device descriptions, read by `device-uefi-pc` for its `KEEP_UPDATES`; the same commit as `scripts/test-pc-release-qemu.installer` (the installer CI installs the PC release with), moved together |
 | `finish` | removes build leftovers: the machine ID, apk's log |

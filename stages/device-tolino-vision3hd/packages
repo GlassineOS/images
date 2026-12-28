@@ -6,3 +6,6 @@
 glassine-bootimg
 # sleep on the power button, the cover and the idle timer
 glassine-powerd
+# the panel daemon, built for a panel with a controller of its own (GlassineOS/epd spec
+# 001): it installs as glassine-epdd-desktop, which the session starts
+glassine-epdd-controller

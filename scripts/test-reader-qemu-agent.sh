@@ -15,9 +15,9 @@ res $? "the waveform from the eMMC's protected area is at $f"
 [ "$(stat -c %a $f 2>/dev/null)" = 600 ] && [ "$(stat -c %a /run/glassine/device)" = 700 ]; res $? "mode 0600 under a 0700 directory"
 [ "$(cat /sys/module/firmware_class/parameters/path)" = /run/glassine/device ]; res $? "the firmware path is /run/glassine/device"
 ! grep -q '^mxc_epdc' /proc/modules; res $? "no display driver in the emulator"
-# the base's own health check: nothing of it runs without a display, but it must not ask
-# for a panel daemon, which the Reader has none of
+# the base's own health check: nothing of it runs without a display, and it asks for the
+# panel daemon, which draws the Reader's panel
 why=$(sh /etc/glassine/qtest-health 2>&1)
 say "info the desktop's health check without a display: $why"
-[ -n "$why" ] && ! echo "$why" | grep -qE 'glassine-epdd|panel-link'
-res $? "the desktop's health check asks for no panel daemon"
+echo "$why" | grep -q 'glassine-epdd'
+res $? "the desktop's health check asks for the panel daemon"
