@@ -71,7 +71,9 @@ tail -n 1 "$O/kit.out"
 KREL=$(cat "$O/kit/krel")
 tock "generic kernel"
 
-# run NAME INITRD CMDLINE EMMC: one boot until QEMU exits (-no-reboot)
+# run NAME INITRD CMDLINE EMMC: one boot until QEMU exits (-no-reboot). The limit's signal
+# alone doesn't show in the exit status (QEMU exits 0 on it, and busybox's timeout passes
+# that on): the log says it
 run() {
 	rc=0
 	docker run --rm -v "$O":/o "$ALPINE" sh -c "apk add -q --no-progress qemu-system-arm >/dev/null && \
@@ -79,6 +81,7 @@ run() {
 		-kernel /o/kit/Image -initrd /o/$2 -append '$3 console=ttyAMA0' \
 		-device sdhci-pci -drive if=none,id=e,file=/o/$4,format=raw \
 		-device emmc,drive=e,boot-partition-size=1048576" > "$O/$1.log" 2>&1 || rc=$?
+	! grep -aq 'qemu-system-arm: terminating on signal' "$O/$1.log" || rc=124
 	if [ $rc = 0 ]; then echo "QTEST ok $1: the machine restarted or powered off by itself" >> "$O/$1.log"
 	else echo "QTEST FAIL $1: QEMU exit $rc (124: the limit of $TO s)" >> "$O/$1.log"; fi
 }
