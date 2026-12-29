@@ -528,8 +528,16 @@ kernel, panel and radios do not run in QEMU, so the person who approves the publ
 device gate (try the base on the device first: `glassine-deploy receive`, `stage`, restart).
 A base whose features the device's accepted kernel does not provide is received by the device but
 not staged until a kernel that covers it was accepted (GlassineOS/boot spec 014, scenario 9);
-the channel carries no kernel sets yet. Both targets write the one `pages` branch: a push that
-lost a race to the other target's publication is put on top of it and tried again.
+the channel carries no kernel sets yet. Every target writes the one `pages` branch: a push that
+lost a race to another target's publication is put on top of it and tried again.
+
+**The Tolino** (`tolino-vision3hd`, channel `channel/tolino-vision3hd/stable/`) has the same two
+jobs in `.github/workflows/reader.yml`, `tolino-base` and `tolino-channel-publish`; the second
+runs only after `qemu` (the Reader's tests in an emulated 32-bit machine) and `tolino-base` passed
+in the same run. It is a workflow run of its own, so its approval publishes nothing else. The
+approver is the device gate, with the list of specs/006-reader-image, FR-015. Its system partition
+(1.5 GB) holds two full bases and no third: a device takes the channel's deltas, and a full stream
+only while its two bases share most of their data.
 
 **Retention.** Only the newest base names a full stream in the channel; at the next publication
 its full release is deleted whole (a full stream of an older layout, in a base release, can't be

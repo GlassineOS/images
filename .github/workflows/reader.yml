@@ -4,6 +4,8 @@
 # On a native arm64 runner, as build-armv7: the builds are 32-bit containers, the guest
 # is emulated. The program in the memory system is a stand-in, and the kernel Debian's:
 # no emulator runs the device's kernel, boot loader, USB, panel or Wi-Fi.
+# On main the Tolino's base is added to its channel once a reviewer approved it (the jobs
+# tolino-base and tolino-channel-publish; docs/artifacts.md, "Channels").
 name: reader
 on:
   pull_request:
@@ -74,3 +76,125 @@ jobs:
             .out/test-reader-qemu/*.log
             .out/test-reader-qemu/*.out
           if-no-files-found: ignore
+
+  # The Tolino's base as the device receives it: the difference from the channel's newest one
+  # (its system partition has no room for a third full base), and the channel as it would be
+  # published (dry run, throwaway key). As noteair-base in boot-qemu.yml.
+  tolino-base:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    outputs:
+      publish: ${{ steps.chan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      # the initramfs and boot exports are packed on amd64: without its emulation the preflight
+      # stops before this job can say that they aren't published yet
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: amd64,arm
+      - uses: docker/setup-buildx-action@v4
+      # materialization mounts btrfs on loop devices
+      - run: sudo modprobe btrfs
+      - name: the channel's newest Tolino base, the parent of the new one
+        id: parent
+        run: |
+          set -o pipefail
+          sudo apt-get install -y -q minisign
+          python3 -I scripts/channel fetch tolino-vision3hd --artifacts "$RUNNER_TEMP/artifacts" | tee "$RUNNER_TEMP/fetch.log"
+          echo "parent=$(sed -n 's/^parent=//p' "$RUNNER_TEMP/fetch.log")" >> "$GITHUB_OUTPUT"
+      # A kernel-side export that isn't published under its key yet (a pull request that changes
+      # the kernel's inputs: kernel.yml publishes after the merge) can't be built here, a kernel
+      # compile being far beyond this job: on a pull request the job says so and stops (nothing
+      # is tested, nothing can be published from a pull request); on main it fails, and a re-run
+      # after kernel.yml published passes.
+      - name: the Tolino's base is built (the kernel side pulled from the registry)
+        id: build
+        env:
+          PARENT: ${{ steps.parent.outputs.parent }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -o pipefail
+          if [ -n "$PARENT" ]; then set -- --parent "$PARENT"; else set -- --no-parent; fi
+          scripts/build tolino-vision3hd --artifacts "$RUNNER_TEMP/artifacts" "$@" --preflight-only | tee "$RUNNER_TEMP/preflight.log"
+          if grep -q '^preflight: .*: build here' "$RUNNER_TEMP/preflight.log"; then
+            if [ "$EVENT" = pull_request ]; then
+              echo "::warning::the Tolino's base was NOT built: an export of its kernel side is not published under its key yet (kernel.yml publishes it after the merge); this job tests nothing on this pull request"
+              echo "built=no" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::an export of the Tolino's kernel side is not published under its key: kernel.yml has to publish it first (a kernel is not compiled here); re-run this job afterwards"
+            exit 1
+          fi
+          scripts/build tolino-vision3hd --artifacts "$RUNNER_TEMP/artifacts" "$@"
+          echo "built=yes" >> "$GITHUB_OUTPUT"
+      - name: the channel with this base (dry run, throwaway key)
+        id: chan
+        if: steps.build.outputs.built == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          mkdir "$RUNNER_TEMP/dry-keys"
+          minisign -G -W -f -p "$RUNNER_TEMP/dry-keys/dry.pub" -s "$RUNNER_TEMP/dry.key" > /dev/null
+          sh scripts/channel-publish "$RUNNER_TEMP/artifacts" tolino-vision3hd --dry-run \
+            --key-file "$RUNNER_TEMP/dry.key" --verify-new-with "$RUNNER_TEMP/dry-keys" | tee "$RUNNER_TEMP/dry.log"
+          if grep -q '^channel-publish: nothing to publish' "$RUNNER_TEMP/dry.log"; then
+            echo "publish=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=yes" >> "$GITHUB_OUTPUT"
+          fi
+          rm -f "$RUNNER_TEMP/dry.key"
+      - name: the new base's streams, for the channel job (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chan.outputs.publish == 'yes'
+        run: |
+          a=$RUNNER_TEMP/artifacts/tolino-vision3hd
+          bid=$(ls "$a/builds" | grep -v '^\.' | sort | tail -n 1)
+          base=$(sed -n 's/^base=//p' "$a/builds/$bid/manifest" | head -n 1)
+          mkdir -p "$RUNNER_TEMP/channel-artifacts/tolino-vision3hd/bases" "$RUNNER_TEMP/channel-artifacts/tolino-vision3hd/builds"
+          cp -a "$a/bases/$base" "$RUNNER_TEMP/channel-artifacts/tolino-vision3hd/bases/"
+          cp -a "$a/builds/$bid" "$RUNNER_TEMP/channel-artifacts/tolino-vision3hd/builds/"
+          ls -lR "$RUNNER_TEMP/channel-artifacts"
+      - name: the new base's streams, uploaded (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.chan.outputs.publish == 'yes'
+        uses: actions/upload-artifact@v7
+        with:
+          name: channel-artifacts-tolino-vision3hd
+          path: ${{ runner.temp }}/channel-artifacts
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+      - name: logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tolino-base-logs
+          path: ${{ runner.temp }}/artifacts/.logs
+          if-no-files-found: ignore
+
+  # The Tolino's tested base added to its channel, after the emulated machine's tests and the
+  # base's own build passed in this run. The reviewer of the environment `channel` is the
+  # device's gate (specs/006, FR-015): nothing here runs its kernel, panel, touch or Wi-Fi.
+  tolino-channel-publish:
+    needs: [qemu, tolino-base]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.tolino-base.outputs.publish == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: channel
+    concurrency:
+      group: channel-publish-tolino-vision3hd
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get install -y -q minisign
+      - uses: actions/download-artifact@v8
+        with:
+          name: channel-artifacts-tolino-vision3hd
+          path: ${{ runner.temp }}/channel-artifacts
+      - name: publish (channel/tolino-vision3hd/stable on the pages branch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL_MINISIGN_KEY: ${{ secrets.CHANNEL_MINISIGN_KEY }}
+        run: sh scripts/channel-publish "$RUNNER_TEMP/channel-artifacts" tolino-vision3hd
