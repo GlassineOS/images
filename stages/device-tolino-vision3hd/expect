@@ -1,7 +1,7 @@
 # What this device's finished tree must say (scripts/validate.sh, the validation stage):
 # FILE KEY=VALUE per line. The partitions, alike in deploy.conf and the
-# board keys, and no kernel hand-off (spec 006, FR-013: kernel updates stay off until a
-# trial start has been shown on the device).
+# board keys, and the kernel hand-off through the second partition: a trial
+# start and the return from a kernel that hangs are shown on the device (spec 006, FR-013).
 /etc/glassine/deploy.conf SYSTEM_DEV=PARTUUID=474c5352-03
 /etc/glassine/deploy.conf USERDATA_DEV=PARTUUID=474c5352-04
 /etc/glassine/deploy.conf KEEP_UPDATES=1
@@ -11,7 +11,7 @@
 /etc/glassine-bootimg/board.conf ROOT_PART=PARTUUID=474c5352-03
 /etc/glassine-bootimg/board.conf USERDATA_PART=PARTUUID=474c5352-04
 /etc/glassine-bootimg/board.conf ROOT_LAYOUT=deployments
-/etc/glassine-bootimg/board.conf HANDOFF=
+/etc/glassine-bootimg/board.conf HANDOFF=bootpart-test
 /etc/glassine-bootimg/board.conf WRITE_MIN_SECTOR=38912
 # the panel is the panel daemon's (no panel=kernel), turned by it; sway turns nothing
 /etc/glassine/display.conf kind=epd

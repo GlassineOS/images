@@ -1,8 +1,8 @@
 # Tolino Vision 3 HD: what its hardware needs beyond the Reader's packages (the kernel is
 # not in the base chain). Its configuration files are in rootfs/.
 # The Wi-Fi chip's firmware comes with the kernel (Dockerfile, firmware-imx6sl).
-# the kernel tool (GlassineOS/boot): the start record's checks and, once a trial start has
-# been shown (spec 006, FR-013), kernel updates
+# the kernel tool (GlassineOS/boot): the start record's checks and kernel updates (a trial
+# start and the return from a kernel that hangs are shown on the device: spec 006, FR-013)
 glassine-bootimg
 # sleep on the power button, the cover and the idle timer
 glassine-powerd

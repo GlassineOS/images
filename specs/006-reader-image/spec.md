@@ -175,7 +175,10 @@ nothing the person had saved is lost.
   the reading app is open. This is measured on the device.
 - **FR-013**: Kernel updates stay off until a trial start has been shown on the device,
   including its return after a kernel that hangs early. Until then a base that needs
-  another kernel isn't staged (boot spec 014, scenario 9).
+  another kernel isn't staged (boot spec 014, scenario 9). *Shown on 2026-12-29: a kernel
+  that stops at its first instruction, started once from the second partition. The device
+  stays still until the power button is held for about 15 seconds; then it starts the
+  installed kernel by itself (with the charger connected; without it isn't tried).*
 - **FR-014**: An update never writes the bootloader.
 
 ### Release
@@ -197,9 +200,9 @@ nothing the person had saved is lost.
 
 ## Open questions
 
-- **Trial start.** The bootloader has a start counter, a recovery message on storage and
-  a recovery switch. Which of them returns to the old kernel by itself isn't known. If
-  none does, the fallback is a small fixed kernel of ours that starts the chosen one.
+- **Trial start.** Answered: a bit in a register that outlives a restart starts the second
+  partition once, and the bootloader clears it before it loads the kernel (FR-013). A
+  kernel that hangs before our watchdog runs needs the power button.
 - **The bootloader's view of the storage.** Which partitions it needs, by number or by
   position, decides the layout. It is read from the bootloader before the layout is
   written.
