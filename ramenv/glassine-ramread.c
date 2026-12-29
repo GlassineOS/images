@@ -590,6 +590,54 @@ static int parse_u64(const char *s, uint64_t *v)
 	return 0;
 }
 
+/* >>glassine-extra: what a device never writes, whatever the computer asks (a device
+ * whose bootloader lies in the first sectors and whose boot partitions hold what starts
+ * it). Set by --write-min-sector and --no-write-part; unset, nothing here refuses. */
+static uint64_t g_write_floor;               /* bytes */
+static int g_keep_part[8], g_nkeep_part;
+static const char *g_sys_block = "/sys/block"; /* the unit test points it elsewhere */
+
+static int sys_sectors(const char *disk, const char *part, const char *what, uint64_t *v)
+{
+	char p[PATH_MAX], t[32];
+	snprintf(p, sizeof p, "%s/%.64s/%.80s/%s", g_sys_block, disk, part, what);
+	int fd = open(p, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return -1;
+	ssize_t n = read(fd, t, sizeof t - 1);
+	close(fd);
+	if (n <= 0) return -1;
+	t[n] = 0;
+	t[strcspn(t, "\n")] = 0;
+	return parse_u64(t, v) < 0 || *v > UINT64_MAX / 512 ? -1 : 0;
+}
+
+/* 1 = [off, off+len) of d is never written, and why. A protected partition that can't be
+ * found refuses every range: nobody knows where it lies. */
+static int never_written(const struct disk *d, uint64_t off, uint64_t len, int line, char *why, size_t wn)
+{
+	if (off < g_write_floor) {
+		snprintf(why, wn, "line %d: below sector %llu, never written", line, (unsigned long long)(g_write_floor / 512));
+		return 1;
+	}
+	for (int i = 0; i < g_nkeep_part; i++) {
+		char part[96];
+		size_t l = strlen(d->name);
+		snprintf(part, sizeof part, "%.64s%s%d", d->name, l && d->name[l - 1] >= '0' && d->name[l - 1] <= '9' ? "p" : "",
+			 g_keep_part[i]);
+		uint64_t start, size;
+		if (sys_sectors(d->name, part, "start", &start) < 0 || sys_sectors(d->name, part, "size", &size) < 0) {
+			snprintf(why, wn, "line %d: partition %d of %s isn't there: nothing on it is written", line, g_keep_part[i], d->name);
+			return 1;
+		}
+		if (off < (start + size) * 512 && start * 512 < off + len) {
+			snprintf(why, wn, "line %d: overlaps %s, a boot partition, never written", line, part);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* <<glassine-extra */
 /* The ARM text: lines `range DISK OFFSET LENGTH` (DISK = the index LIST gives, or the
  * disk's name; numbers decimal; fields separated by one space; empty lines ignored).
  * Status 0 and the ranges, or a status and why. */
@@ -629,6 +677,9 @@ static uint16_t parse_ranges(char *t, size_t len, struct range *rg, int *n, char
 			return ST_RANGE;
 		}
 		if (off > d->size || ln > d->size - off) { snprintf(why, wn, "line %d: past the end of %s", line, d->name); return ST_RANGE; }
+		/* >>glassine-extra */
+		if (never_written(d, off, ln, line, why, wn)) return ST_RANGE;
+		/* <<glassine-extra */
 		for (int k = 0; k < *n; k++)
 			if (rg[k].disk == idx && off < rg[k].offset + rg[k].length && rg[k].offset < off + ln) {
 				snprintf(why, wn, "line %d overlaps another range", line);
@@ -1788,6 +1839,10 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--idle")) g_idle = num(argv[++i]);
 		else if (!strcmp(a, "--op-limit")) g_op_limit = num(argv[++i]);
 		else if (!strcmp(a, "--disk-wait")) disk_wait = num(argv[++i]);
+		/* >>glassine-extra */
+		else if (!strcmp(a, "--write-min-sector")) g_write_floor = (uint64_t)num(argv[++i]) * 512;
+		else if (!strcmp(a, "--no-write-part") && g_nkeep_part < 8) g_keep_part[g_nkeep_part++] = (int)num(argv[++i]);
+		/* <<glassine-extra */
 		else usage();
 	}
 	if (!npat || !!ffs == !!stream) usage();

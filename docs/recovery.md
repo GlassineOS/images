@@ -18,6 +18,10 @@ Status: built and tested in QEMU (below). First started on a Note Air on 2026-12
 its own partition: picked in the loader's start menu, then restarted into the other
 system's recovery (TWRP). No reset, rollback or other operation has been used on a device.
 
+A 32-bit e-reader without UEFI has its own build of it
+([below](#a-device-without-uefi-the-imx6sl)); everything else on this page is the arm64
+recovery unless it says otherwise.
+
 A person reaches the recovery on its screen (e-ink, touch and the power key; FR-006,
 [below](#the-screen)) or through the text menu on the USB serial function; a computer
 reaches it over the vendor interface. The tests run the screen in
@@ -679,6 +683,113 @@ Not covered:
   page is lit by the room). The panel, the pages on e-ink and touch were tried by a person
   on a Note Air on 2026-12-29 and worked;
 - a device data seed made by glassine-deploy (the QEMU seed is made by the test).
+
+## A device without UEFI: the i.MX6SL
+
+The Tolino Vision 3 HD (i.MX6SL, 32-bit ARM, 512 MB, an e-ink panel behind the SoC's
+controller, no GPU) runs the same recovery from other parts. Its loader (GlassineOS/boot
+`specs/018-loader-below-uefi`) starts it as a kernel set from a FAT area, so it isn't a
+boot image:
+
+    docker buildx build --platform linux/arm/v7 --target recovery-export-armv7 \
+        --build-arg DEVICE=tolino-vision3hd --build-arg KERNEL=imx6sl -o type=local,dest=out .
+
+| File | Is |
+|---|---|
+| `recovery/<id>/vmlinuz` | the recovery kernel's zImage, an EFI stub |
+| `recovery/<id>/initrd` | the whole initramfs |
+| `recovery/<id>/dtb` | the device's tree |
+| `recovery/<id>.manifest` | hashes, sizes, the base command line, `glassine-deploy`'s commit |
+| `recovery/<id>.initramfs.manifest` | what the initramfs was built from |
+
+`<id>` is a kernel set's: the first 16 hex digits of the sha256 of the lines kernel
+sha256, initramfs sha256, base command line, device tree sha256. There is no `set.rec`:
+whoever puts the files on a device writes it, with `glassine.system=`,
+`glassine.userdata=` and `glassine.img=` after the base command line, which it takes from
+the manifest. The build fails above `RECOVERY_KERNEL_MAX` (4.5 MB) or
+`RECOVERY_INITRAMFS_MAX` (3.5 MB).
+
+`RECOVERY_*` keys in `ramenv/targets/tolino-vision3hd.conf` configure it; the installer's
+memory system reads the same file and only its `RAMENV_*` keys. What this device needs
+in `init`, `glassine-ramread.c` and the screen client sits between `>>glassine-extra` and
+`<<glassine-extra` lines. `build.sh` takes those blocks out for a device whose config
+doesn't ask for them (no `RECOVERY_WRITE_MIN_SECTOR`), so the Note Air's recovery has
+the same bytes as without them. New code goes in `ramenv/epdc/`, outside what the Note
+Air's build hashes.
+
+### Its kernel
+
+`stages/kernel-imx6slrecovery/`, from the system kernel's source commit
+(`LINUX_IMX6SL`), by `scripts/kernel-arm-recovery.sh`: the system's defconfig with no
+modules, XZ, the EFI stub (set here, whether the pinned defconfig has it or not), and
+what the recovery needs built in, each line checked. Built in: the eMMC, ext4, btrfs,
+vfat, loop, dm-crypt, the chipidea controller with the configfs gadget (FunctionFS, ACM),
+the EPDC driver with the TPS65185, the touchscreen (ektf2127), keys, evdev, the battery,
+the i.MX2 watchdog (not the power chip's, so `/dev/watchdog0` is one of them only) and
+the reboot reasons. `scripts/kernel-check` is for arm64 and doesn't run on it.
+
+### What is never written
+
+The maker's bootloader and its data lie below sector 38912, and both boot partitions
+(`mmcblk0p1`, `p2`) hold what starts the system. `glassine-ramread` gets
+`--write-min-sector 38912` and `--no-write-part 1`, `2`, and refuses any ARM range that
+reaches one of them; a protected partition it can't find refuses every range. The eMMC's
+boot areas are refused as on every device. This limits what the computer can arm over
+USB. A DEPLOY is `glassine-deploy` itself working on the system and userdata partitions,
+with the window [above](#read-only-and-the-deploy-partitions-window).
+
+The disk has an MBR, so the config names the partitions by identity
+(`PARTUUID=474c5352-03` system, `-04` userdata), and the init finds them by that.
+
+### The screen on an i.MX EPDC
+
+`glassine-epdd` drives raw panels. Here the panel has a controller with a kernel driver,
+so `ramenv/epdc/glassine-epdc-panel.c` serves the same frame socket to
+`glassine-rscreen`: it turns the page onto the 1448x1072 panel, drives a new page whole
+with GC16 and a moved focus ring as a partial update, and answers once the update is
+done. It sets no voltage and writes nothing to the panel's power chip.
+
+`ramenv/epdc/start` runs the running system's `glassine-panel-waveform` (the unit's
+waveform from the eMMC into RAM, read-only), then binds the built-in driver again: its
+probe at boot found no waveform. Without a waveform, a driver or a card there is no
+screen; USB and the console work.
+
+The page is 1072x1448, where the Note Air's is 1404x1872. The client tightens rows and
+margins below 1700 rows: the deployments are listed three to a page, and the start page
+drops the line about the idle restart. Touch and the power key work as
+[above](#the-screen).
+A finger or the power key already down when a new page appears is ignored: its press can
+have been read together with the tap that left the page before, and lifting it would
+choose on the new page, a confirmation included. QEMU showed it. The arm64 client has
+the same gap and isn't changed here.
+
+### Its tests
+
+    scripts/test-recovery-armv7.sh      # UPDATE=1: new golden pages
+
+- the guard (`unit-guard.c`) and the panel program without a display (`epdc-panel.py`:
+  the turn, full and partial updates);
+- the initramfs built for armv7, its size; the core's unit tests as 32-bit ARM;
+- the pages at 1072x1448 against `ramenv/test/screen-1072x1448/`;
+- the whole initramfs in QEMU (`qemu-recovery-armv7.sh`) on Debian's armmp kernel, with
+  an eMMC that has boot areas and the MBR: USB with a write into the system partition,
+  the refusals, select, rollback and reset through the real `glassine-deploy`, DIAG, and
+  the screen with the image's own start script, waveform tool (on an invented waveform),
+  panel program (`--sim`) and client, driven by a made-up touchscreen and power key.
+
+CI: the `reader` job of `recovery.yml`, which also builds the export.
+
+### Not run on a device
+
+None of it has. In particular:
+
+- the recovery's kernel, which QEMU can't run: whether it boots as an EFI stub from the
+  loader, and everything it drives (eMMC, USB, watchdog, battery);
+- the panel: the driver binding again once the waveform is there, the updates, how GC16
+  looks on the pages;
+- the touchscreen's evdev name (`RECOVERY_SCREEN_TOUCH`) and its axes, and which device
+  has the power key;
+- the loader starting it (GlassineOS/boot spec 018), and `set.rec` for it.
 
 ## The other system's recovery
 

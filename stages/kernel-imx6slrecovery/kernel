@@ -1,0 +1,14 @@
+# The recovery's kernel for the i.MX6SL (GlassineOS/boot spec 008, FR-014; spec 018,
+# FR-014): the system kernel's defconfig with nothing as a module. Read by
+# scripts/kernel-arm-recovery.sh, from the same source commit as kernel-imx6sl
+# (LINUX_IMX6SL in the Dockerfile). The keys are stages/kernel-imx6sl/kernel's, and
+#   modules    no: every option the defconfig makes a module is left out before
+#              build.config is merged, MODULES goes off and the build makes the zImage
+#              alone; what the recovery needs build.config builds in, by name. No firmware
+flavor=imx6slrecovery
+defconfig=glassine_imx6sl_defconfig
+fragments=
+arch=arm
+cross=arm-linux-gnueabihf-
+image=zImage
+modules=no

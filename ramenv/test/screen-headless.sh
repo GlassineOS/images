@@ -14,12 +14,18 @@
 #      host copies them over the goldens);
 #   3. the QEMU screen run's programs, static: epd-sink (a stand-in panel daemon) and
 #      screen-drive (uinput), into /out.
+# Another panel (test-recovery-armv7.sh): EPD_CONF names its adapter in place of the
+# device package's, GOLD its golden images; the frame protocol's header then comes from
+# ramenv/epdc/include, and no glassine-epdd is needed.
 # Prints ok/FAIL lines; exit 0 = all passed.
 set -eu
+EPD_CONF=${EPD_CONF:-} GOLD=${GOLD:-/src/test/screen} INC='' epdd=glassine-epdd-dev
+[ -z "$EPD_CONF" ] || INC=-I/src/epdc/include epdd=''
+
 trap '[ -z "${OWNER:-}" ] || chown -R "$OWNER" /out/screen /out/epd-sink /out/screen-drive 2>/dev/null || :' EXIT
 cp /keys/glassine-20261015.rsa.pub /etc/apk/keys/
 echo https://pkgs.glassine.org/alpine/v3.24/glassine >> /etc/apk/repositories
-apk add -q gcc musl-dev linux-headers freetype-dev pkgconf python3 glassine-shell-fonts glassine-epdd-dev >/dev/null
+apk add -q gcc musl-dev linux-headers freetype-dev pkgconf python3 glassine-shell-fonts $epdd >/dev/null
 fails=0
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fails=$((fails + 1)); }
@@ -31,11 +37,15 @@ S=/src/recovery/screen
 gcc -O2 -Wall -Wextra -Werror -o $W/b/font-gen $S/font-gen.c $(pkg-config --cflags --libs freetype2)
 $W/b/font-gen $W/b/rs-font.h title $F/IBMPlexSans-VF.ttf 600 64 body $F/IBMPlexSans-VF.ttf 400 40 \
 	bold $F/IBMPlexSans-VF.ttf 600 40 small $F/IBMPlexSans-VF.ttf 400 32 label $F/IBMPlexMono-Medium.ttf 0 28
-gcc -static -O2 -Wall -Wextra -Werror -Wno-unused-function -DGLASSINE_RECOVERY -pthread -I$W/b \
+# shellcheck disable=SC2086
+gcc -static -O2 -Wall -Wextra -Werror -Wno-unused-function -DGLASSINE_RECOVERY -pthread -I$W/b $INC \
 	-o $W/b/glassine-rscreen $S/glassine-rscreen.c
 ok "glassine-rscreen built (freetype $(apk info -e -v freetype), $(apk info -e -v glassine-shell-fonts))"
-apk fetch -q --stdout device-onyx-noteair > $W/adapter.apk
-tar -xzOf $W/adapter.apk etc/glassine/epd.conf > $W/epd.conf
+if [ -n "$EPD_CONF" ]; then cp "$EPD_CONF" $W/epd.conf
+else
+	apk fetch -q --stdout device-onyx-noteair > $W/adapter.apk
+	tar -xzOf $W/adapter.apk etc/glassine/epd.conf > $W/epd.conf
+fi
 
 run() {	# run NAME EVENTS IDLE CORE-ARGS...: the client through EVENTS against screen-core.py
 	n=$1 ev=$2 idle=$3; shift 3
@@ -52,7 +62,10 @@ run() {	# run NAME EVENTS IDLE CORE-ARGS...: the client through EVENTS against s
 	grep -q '^QTEST FAIL' $W/$n.core.out && fails=$((fails + 1))
 	return 0
 }
-run main /src/test/screen/main.events 600 full --hibernated
+# a shorter panel lists three deployments a page: the fourth is behind "More deployments"
+cp /src/test/screen/main.events $W/main.events
+[ -z "$EPD_CONF" ] || sed -i 's/^tap 20261101-0702$/tap More deployments\nawait deployments\n&/' $W/main.events
+run main $W/main.events 600 full --hibernated
 run idle /src/test/screen/idle.events 9 full
 run empty /src/test/screen/empty.events 600 empty
 run glyphs /src/test/screen/glyphs.events 600 full
@@ -76,20 +89,20 @@ for d in main idle empty glyphs long other nocore; do
 		b=$(basename "$p" .pgm)
 		case $d:$b in main:shown-working) b=working ;; *:shown-*) continue ;; esac
 		python3 /src/test/screen-png.py png "$p" $O/$b.png
-		g=/src/test/screen/$b.png
+		g=$GOLD/$b.png
 		if [ ! -f "$g" ]; then bad "$b: no golden image"
 		elif python3 /src/test/screen-png.py same $O/$b.png "$g"; then ok "$b: the page = its golden image"
 		else bad "$b: the page differs from its golden image (/out/screen/$b.png)"; fi
 	done
 done
-for g in /src/test/screen/*.png; do
+for g in $GOLD/*.png; do
 	[ -f "$g" ] || continue
 	[ -f $O/"$(basename "$g")" ] || bad "$(basename "$g" .png): a golden image no run drew"
 done
 
 # the QEMU run's programs
-gcc -static -O2 -Wall -Wextra -Werror -o /out/epd-sink /src/test/epd-sink.c
-gcc -static -O2 -Wall -Wextra -Werror -o /out/screen-drive /src/test/screen-drive.c
+gcc -static -O2 -Wall -Wextra -Werror $INC -o /out/epd-sink /src/test/epd-sink.c
+gcc -static -O2 -Wall -Wextra -Werror $INC -o /out/screen-drive /src/test/screen-drive.c
 ok "epd-sink and screen-drive built (static)"
 echo "screen-headless: $fails failed"
 [ $fails = 0 ]

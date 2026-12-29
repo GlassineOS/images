@@ -176,14 +176,15 @@ int main(int argc, char **argv)
 	if (argc != 4) { fprintf(stderr, "usage: screen-drive SCRIPT STATE EPD.CONF\n"); return 2; }
 	statep = argv[2];
 	FILE *c = fopen(argv[3], "r");
-	char l[512];
+	char l[512], tname[64] = "cyttsp5_mt (uinput)";
 	while (c && fgets(l, sizeof l, c)) {
+		if (!strncmp(l, "touch=", 6)) snprintf(tname, sizeof tname, "%.*s (uinput)", (int)strcspn(l + 6, "\n"), l + 6);
 		if (!strncmp(l, "panel_width=", 12)) pw = atoi(l + 12);
 		else if (!strncmp(l, "panel_height=", 13)) ph = atoi(l + 13);
 		else if (!strncmp(l, "rotation=", 9)) rot = !strncmp(l + 9, "cw", 2) ? 2 : !strncmp(l + 9, "none", 4) ? 0 : 1;
 	}
 	if (c) fclose(c);
-	tfd = mkdev("cyttsp5_mt (uinput)", 1);
+	tfd = mkdev(tname, 1);
 	kfd = mkdev("pm8941_pwrkey (uinput)", 0);
 	printf("QTEST info screen-drive: a touchscreen and a power key\n");
 	fflush(stdout);

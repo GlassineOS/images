@@ -5,12 +5,20 @@
 # in one guest; the device's own kernel only runs on the device. Runs in an arm64
 # debian:trixie container with /out mounted. Writes /out/Image and /out/mods/ (the
 # modules the test loads, uncompressed, with load.list in load order).
+# With KIT_ARCH=armhf (test-recovery-armv7.sh; native container): Debian's 32-bit armmp
+# kernel for a virt machine, as /out/Image.
 set -eu
 O=/out
+A=${KIT_ARCH:-arm64} meta=linux-image-arm64 more=''
+if [ "$A" = armhf ]; then
+	dpkg --add-architecture armhf
+	meta=linux-image-armmp:armhf more='virtio_pci virtio_mmio softdog'
+fi
 apt-get update -qq >/dev/null
 apt-get install -y -qq --no-install-recommends kmod xz-utils zstd >/dev/null
-pkg=$(apt-cache depends linux-image-arm64 | sed -n 's/.*Depends: \(linux-image-[0-9][^ ]*\).*/\1/p' | head -n 1)
-[ -n "$pkg" ] || { echo "kit.sh: no linux-image package for linux-image-arm64" >&2; exit 1; }
+pkg=$(apt-cache depends $meta | sed -n 's/.*Depends: \(linux-image-[0-9][^ :]*\).*/\1/p' | head -n 1)
+[ -n "$pkg" ] || { echo "kit.sh: no linux-image package for $meta" >&2; exit 1; }
+[ "$A" != armhf ] || pkg=$pkg:armhf
 cd /tmp
 apt-get download -qq "$pkg"
 dpkg-deb -x ./*.deb /tmp/k
@@ -35,7 +43,7 @@ mods() {	# mods LIST MODULE...: the modules and what they depend on, in load ord
 		echo "$b" >> $O/mods/$l
 	done
 }
-base="virtio_blk configfs usbcore udc_core libcomposite dummy_hcd usb_f_fs i6300esb sdhci_pci mmc_block"
+base="$more virtio_blk configfs usbcore udc_core libcomposite dummy_hcd usb_f_fs i6300esb sdhci_pci mmc_block"
 mods load.list $base
 mods load-recovery.list $base ext4 btrfs overlay usb_f_acm cdc_acm virtio_console evdev uinput
 [ -z "${OWNER:-}" ] || chown -R "$OWNER" $O/Image $O/mods

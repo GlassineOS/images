@@ -1,0 +1,14 @@
+# What ramenv/build.sh --recovery puts in a 32-bit recovery and builds it with (docs/
+# recovery.md, "A device without UEFI: the i.MX6SL"): stages/recovery/packages without
+# glassine-epdd (a controller's panel needs no daemon of ours from a package)
+busybox-static
+e2fsprogs
+e2fsprogs-extra
+btrfs-progs
+gcc
+musl-dev
+linux-headers
+cpio
+gzip
+glassine-shell-fonts
+freetype-dev

@@ -22,7 +22,10 @@ mmc=
 [ -b /dev/mmcblk0 ] && mmc="mmcblk0 mmcblk0p1 mmcblk0boot0 mmcblk0boot1"
 pool=
 [ -b /dev/vdc ] && pool="vdc vdc1 vdc2"
-for x in vda vda1 vda2 vdb $pool $mmc; do
+# a guest without virtio disks (test-recovery-armv7.sh: the reader's eMMC only) says so
+virt="vda vda1 vda2 vdb"
+! $B grep -qx QTEST_NO_VIRTIO=1 /etc/glassine/ramenv.conf || virt=
+for x in $virt $pool $mmc; do
 	[ -b /dev/$x ] || { echo "QTEST FAIL no block device /dev/$x"; continue; }
 	if $B dd if=/dev/zero of=/dev/$x bs=512 count=1 seek=40 conv=notrunc,fsync 2>/tmp/dd; then
 		echo "QTEST FAIL a write to /dev/$x succeeded"

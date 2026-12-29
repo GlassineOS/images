@@ -279,6 +279,9 @@ static struct button *row(int act, int arg, const char *title, const char *sub)
 	if (nbtn == NBTN) return NULL;
 	struct button *b = &btn[nbtn++];
 	int pad = 30, w = SW - 2 * M, tw = w - 2 * pad, ttw = tw - row_reserve;
+	/* >>glassine-extra */
+	if (SH < 1700) pad = 16, tw = w - 2 * pad, ttw = tw - row_reserve;
+	/* <<glassine-extra */
 	row_reserve = 0;
 	int h = pad * 2 + wrap(F_BOLD, 0, 0, ttw, title, 0, 0) + (sub ? wrap(F_SMALL, 0, 0, tw, sub, 0, 0) + 6 : 0);
 	*b = (struct button){ M, py, w, h, act, arg, "" };
@@ -288,6 +291,9 @@ static struct button *row(int act, int arg, const char *title, const char *sub)
 	if (sub) wrap(F_SMALL, M + pad, y + 6, tw, sub, 0x30, 1);
 	ring(b->x, b->y, b->w, b->h, 20, 4, 0);
 	py += h + 24;
+	/* >>glassine-extra */
+	if (SH < 1700) py -= 8;
+	/* <<glassine-extra */
 	return b;
 }
 
@@ -832,6 +838,12 @@ static int choose(void)
 	if (nbtn) focus_ring(focus, 1);	/* where the power key is */
 	push(NULL, 0);
 	ready_at = now_ms() + SETTLE_MS;
+	/* >>glassine-extra */
+	/* a finger or the power key already down was put there for the page before: its
+	 * press can have been read together with the tap that left that page */
+	if (t_down) t_ignore = 1;
+	if (k_down) k_ignore = 1;
+	/* <<glassine-extra */
 	write_state(1);
 	rs_say("page %s", page);
 	for (;;) {
@@ -914,6 +926,9 @@ static void show(void)
 static void header(const char *title)
 {
 	py = 64;
+	/* >>glassine-extra */
+	if (SH < 1700) py = 40;	/* a shorter panel (1072x1448): tighter */
+	/* <<glassine-extra */
 	label(M, py + F_LABEL->asc, "GLASSINEOS RECOVERY", 0);
 	py += line_h(F_LABEL) + 8;
 	char id[256];
@@ -925,6 +940,9 @@ static void header(const char *title)
 	py += 24;
 	fill(M, py, SW - 2 * M, 4, 0);
 	py += 4 + 56;
+	/* >>glassine-extra */
+	if (SH < 1700) py -= 24;
+	/* <<glassine-extra */
 	if (title) {
 		py += wrap(F_TITLE, M, py, SW - 2 * M, title, 0, 1);
 		py += 24;
@@ -961,6 +979,13 @@ static void page_restarting(const char *why, const char *to)
 
 static void kv(const char *k, const char *v)
 {
+	/* >>glassine-extra */
+	if (SH < 1700) {	/* the values further left: the lines stay one */
+		label(M + 36, py + F_BODY->asc, k, 0x30);
+		py += wrap(F_BOLD, M + 300, py, SW - 2 * M - 318, v, 0, 1);
+		return;
+	}
+	/* <<glassine-extra */
 	label(M + 36, py + F_BODY->asc, k, 0x30);
 	py += wrap(F_BOLD, M + 360, py, SW - 2 * M - 396, v, 0, 1) + 8;
 }
@@ -1152,6 +1177,9 @@ static void dep_page(int i)
 		if (*d.created) kv("CREATED", d.created);
 		if (*sz) kv("SIZE", sz);
 		py += 40;
+		/* >>glassine-extra */
+		if (SH < 1700) py -= 40;
+		/* <<glassine-extra */
 		row(A_SELECT, i, "Start this one next", "It gets 2 tries; if it does not start, the last good one starts again.");
 		if (offered("remove")) row(A_REMOVE, i, "Delete this deployment", NULL);
 		row(A_BACK, 0, "Back", NULL);
@@ -1181,6 +1209,9 @@ static int deps_page(void)
 		}
 		/* room for the rows that always come: roll back, more, back */
 		int reserve = 3 * 150, shown = 0;
+		/* >>glassine-extra */
+		if (SH < 1700) reserve = 340;	/* three a page, room for a long name */
+		/* <<glassine-extra */
 		if (off >= ndep) off = 0;
 		for (int i = off; i < ndep; i++) {
 			struct dep *d = &deps[i];
@@ -1379,6 +1410,9 @@ static void home(void)
 	h = py - y0;
 	ring(M, y0, SW - 2 * M, h, 20, 4, 0);
 	py += 40;
+	/* >>glassine-extra */
+	if (SH < 1700) py -= 16;
+	/* <<glassine-extra */
 	row(A_DEPS, 0, "Deployments", "Start another one next, roll back, delete one.");
 	row(A_RESET, 0, "Reset", "A clean system. Your home stays.");
 	row(A_DIAG, 0, "Diagnostics", "Collect what went wrong, for a computer.");
@@ -1387,6 +1421,9 @@ static void home(void)
 	if (o_idle >= 120) snprintf(t, sizeof t, "Without use, the recovery restarts into the normal start after %ld minutes.", o_idle / 60);
 	else snprintf(t, sizeof t, "Without use, the recovery restarts into the normal start after %ld seconds.", o_idle);
 	py += 8;
+	/* >>glassine-extra */
+	if (SH < 1700) t[0] = 0;	/* no room: the idle page still warns */
+	/* <<glassine-extra */
 	para(F_SMALL, t, 0x30);
 	footer(1);
 	int c = btn[choose()].act;

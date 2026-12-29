@@ -49,6 +49,9 @@ RECOVERY=''
 RECOVERY_SYSTEM_LABEL='' RECOVERY_USERDATA_LABEL='' RECOVERY_USERDATA_PREFIX=media/glassine
 RECOVERY_IDLE=600 RECOVERY_TOOL_LIMIT='' RECOVERY_USB_SERIAL='' RECOVERY_TTYS='' RECOVERY_SCREEN=''
 RECOVERY_LABEL='' RECOVERY_OTHER_NAME='' RECOVERY_OTHER_LABEL='' RECOVERY_OTHER_REASON=''
+# >>glassine-extra
+RECOVERY_WRITE_MIN_SECTOR='' RECOVERY_WRITE_PROTECT_PARTS=''
+# <<glassine-extra
 [ -r /etc/glassine/ramenv.conf ] && . /etc/glassine/ramenv.conf
 log "starting ($(uname -r))${RECOVERY:+, the recovery}"
 [ -n "$RAMENV_DISKS" ] || leave "no RAMENV_DISKS in /etc/glassine/ramenv.conf"
@@ -82,6 +85,31 @@ if [ -n "$RECOVERY" ]; then
 		for p in $RAMENV_DISKS; do for d in /sys/block/$p; do [ -e "$d" ] && return 0; done; done
 		return 1
 	}
+	# >>glassine-extra
+	# a disk with an MBR has no partition names: the config then names a partition by
+	# its identity, PARTUUID=<disk signature>-<number> as Linux writes it, made here
+	# from the signature (bytes 440-443 of the disk, only read) and the number
+	case $RECOVERY_SYSTEM_LABEL$RECOVERY_USERDATA_LABEL in *PARTUUID=*)
+		part() {	# part PARTUUID=ID: that partition of a served disk; none of two
+			f='' n=0
+			for p in $RAMENV_DISKS; do for d in /sys/block/$p; do
+				[ -e "$d" ] || continue
+				sig=$(dd if=/dev/${d##*/} bs=1 skip=440 count=4 2>/dev/null | od -An -tx1 | awk '{ print $4 $3 $2 $1 }')
+				[ ${#sig} = 8 ] || continue
+				for u in "$d"/*/partition; do
+					[ -e "$u" ] || continue
+					[ "PARTUUID=$sig-$(printf %02x "$(cat "$u")")" = "$1" ] || continue
+					u=${u%/partition}; f=${u##*/} n=$((n + 1))
+				done
+			done; done
+			[ $n -le 1 ] || { log "$n partitions are $1: none used" >&2; f=''; }
+			echo "$f"
+		} ;;
+	esac
+	# what the computer can never arm for writing (the daemon refuses it)
+	[ -z "$RECOVERY_WRITE_MIN_SECTOR" ] || set -- "$@" --write-min-sector "$RECOVERY_WRITE_MIN_SECTOR"
+	for p in $RECOVERY_WRITE_PROTECT_PARTS; do set -- "$@" --no-write-part "$p"; done
+	# <<glassine-extra
 	# the labels: up to RAMENV_DISK_WAIT for a first disk, then 5 s more for its
 	# partitions; a disk without them (a stock table, while installing) goes on
 	# without them, and DEPLOY has nothing to work on
