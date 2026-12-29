@@ -5,13 +5,20 @@
 /etc/glassine/deploy.conf SYSTEM_DEV=PARTUUID=474c5352-03
 /etc/glassine/deploy.conf USERDATA_DEV=PARTUUID=474c5352-04
 /etc/glassine/deploy.conf KEEP_UPDATES=1
+# hibernation on (FR-020): the size is the default, the panel needs no picture
+/etc/glassine/deploy.conf HIBERNATE_SIZE_MB=
+/etc/glassine/deploy.conf HIBERNATE_PICTURE=no
 /etc/glassine-bootimg/board.conf ROOT_PART=PARTUUID=474c5352-03
 /etc/glassine-bootimg/board.conf USERDATA_PART=PARTUUID=474c5352-04
 /etc/glassine-bootimg/board.conf ROOT_LAYOUT=deployments
 /etc/glassine-bootimg/board.conf HANDOFF=
 /etc/glassine-bootimg/board.conf WRITE_MIN_SECTOR=38912
-# the panel has a kernel driver: the session starts no panel daemon
+# the panel is the panel daemon's (no panel=kernel), turned by it; sway turns nothing
 /etc/glassine/display.conf kind=epd
-/etc/glassine/display.conf panel=kernel
-# upright is a turn of 270 degrees: without it glassine-rotd would lay the screen on its side
-/etc/glassine/rotd.conf UPRIGHT=270
+/etc/glassine/display.conf panel=
+/etc/glassine/epd.conf rotation=cw
+/etc/glassine/epd.conf backend=mxc-epdc
+/etc/glassine/rotd.conf OUTPUT=EPD-1
+/etc/glassine/rotd.conf UPRIGHT=0
+# glassine-zram sets vm.swappiness itself: a value in sysctl.d would be lost
+/etc/glassine/zram SWAPPINESS=100

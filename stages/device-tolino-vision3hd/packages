@@ -4,3 +4,8 @@
 # the kernel tool (GlassineOS/boot): the start record's checks and, once a trial start has
 # been shown (spec 006, FR-013), kernel updates
 glassine-bootimg
+# sleep on the power button, the cover and the idle timer
+glassine-powerd
+# the panel daemon, built for a panel with a controller of its own (GlassineOS/epd spec
+# 001): it installs as glassine-epdd-desktop, which the session starts
+glassine-epdd-controller

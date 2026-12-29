@@ -1,0 +1,3 @@
+# 512 MB: memory that has not been used for a while goes to the compressed swap early.
+# Here and not in sysctl.d: glassine-zram sets vm.swappiness itself when it starts.
+SWAPPINESS=100
