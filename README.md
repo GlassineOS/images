@@ -442,7 +442,9 @@ glassine-deploy (boot's, at `BOOT_COMMIT`), diagnostics and a text menu on a USB
 function. It speaks the RAM environment's protocol (versions 1 and 2 unchanged), so it
 can stand in for it in an install. Protocol version 3 adds STATUS, DEPLOY (select, roll
 back, reset, each confirmed by a token) and DIAG. It boots its own kernel, with everything built
-in and no modules (`--target recovery-kernel-export`). It has no screen yet. Built only with
+in and no modules (`--target recovery-kernel-export`). Its screen
+is the e-ink panel; where the device keeps another system, it can restart into that
+system's recovery. Not run on a device yet. Built only with
 `--target recovery-export`; tested by `scripts/test-recovery.sh`;
 [docs/recovery.md](docs/recovery.md).
 

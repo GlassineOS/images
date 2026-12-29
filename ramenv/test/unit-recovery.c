@@ -472,6 +472,16 @@ int main(void)
 	r = get_rsp();
 	CHECK(r.status == ST_TOOL && !strncmp(r.data, "exit 124\n", 9) && now_s() - t0 < 15, "a tool past the limit is stopped: status 10, exit 124 (%ld s)", now_s() - t0);
 
+	rebooted = -1;
+	send_req(3, OP_REBOOT, 418, REBOOT_OTHER_RECOVERY, 0, 0);
+	r = get_rsp();
+	CHECK(r.status == ST_BAD_REQUEST && strstr(r.data, "no other system's recovery") && rebooted == -1, "REBOOT to the other system's recovery, none here: refused (%s)", r.data);
+	g_other_reason = "recovery";
+	send_req(2, OP_REBOOT, 419, REBOOT_OTHER_RECOVERY, 0, 0);
+	r = get_rsp();
+	CHECK(r.status == ST_BAD_REQUEST && rebooted == -1, "REBOOT target 2 is version 3's: refused in version 2 (%s)", r.data);
+	g_other_reason = NULL;
+
 	send_req(3, OP_REBOOT, 420, 0, 0, 0);
 	r = get_rsp();
 	usleep(800000); /* the answer leaves first, then the reboot */

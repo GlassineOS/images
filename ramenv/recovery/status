@@ -16,6 +16,7 @@ echo "serial ${serial:-unknown}"
 echo "emmc-cid ${cid:-none}"
 echo "system ${SYSTEM_DEV:-none}"
 echo "userdata ${USERDATA_DEV:-none}"
+[ -s /etc/glassine/other-recovery ] && echo "other-recovery $(head -n 1 /etc/glassine/other-recovery)"
 a=''
 for x in select rollback reset reset-full remove pin; do offered "$x" && a="$a $x"; done
 echo "actions${a}"

@@ -75,6 +75,8 @@ EOT
 	case $acts in *" remove "*) echo "  d) delete a deployment" ;; esac
 	echo "  g) collect diagnostics                n) restart now (normal start)"
 	echo "  b) restart to the boot loader         q) refresh"
+	other=$(printf '%s\n' "$s" | sed -n 's/^other-recovery //p')
+	[ -z "$other" ] || echo "  o) restart into the recovery of $other"
 	ask "> "
 	c=$REPLY
 	case $c in
@@ -102,6 +104,11 @@ EOT
 		case $REPLY in y|Y|yes) $RC reboot 0; sleep 30 ;; esac ;;
 	b) ask "Restart to the boot loader? [y/N] "
 		case $REPLY in y|Y|yes) $RC reboot 1; sleep 30 ;; esac ;;
+	o) [ -n "$other" ] || continue
+		echo "The recovery of $other is for $other only: its system, its backups, its updates."
+		echo "It can't repair GlassineOS. Nothing on the device changes."
+		ask "Restart into it? [y/N] "
+		case $REPLY in y|Y|yes) $RC reboot 2; sleep 30 ;; esac ;;
 	*) ;;
 	esac
 done
