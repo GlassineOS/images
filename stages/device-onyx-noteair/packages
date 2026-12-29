@@ -10,6 +10,9 @@ glassine-loader-onyx-noteair
 mesa-flatpak-glassine
 # the planner (GlassineOS/planner): ink-first, the first app this device ships with
 glassine-planner
+# the reading app: our KOReader (GlassineOS/packages, forks/koreader), sized and drawn for
+# this screen; it sees the system's fonts, which the Flathub one doesn't
+koreader
 # the kernel tool (GlassineOS/boot): kernel updates, the verdict at boot and the rollback
 # on the device's boot partition
 glassine-bootimg
