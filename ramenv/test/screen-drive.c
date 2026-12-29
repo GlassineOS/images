@@ -16,6 +16,12 @@
  *   holdearly PAGE MS      a finger down on the remembered place now, lifted MS after
  *                          PAGE took input
  *   keyearly PAGE MS       the power key down now, up MS after PAGE took input
+ *   again LABEL PAGE MS    a tap on LABEL and a finger down again on the remembered place,
+ *                          all in one read of the screen (stopped meanwhile), lifted MS
+ *                          after PAGE took input
+ *   keytap LABEL PAGE MS   the power key down, a tap on LABEL, the key up MS after PAGE
+ *                          took input
+ *                          (LABEL with _ for a space, in both)
  *   short | long           the power key, 0.1 s or 1.5 s
  *   focus LABEL            short presses until the focused button's label starts with LABEL
  *   page PAGE              the page is PAGE now (no wait)
@@ -23,9 +29,11 @@
  *   sleep MS
  */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/uinput.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -159,6 +167,40 @@ static int find(const char *label)
 	return -1;
 }
 
+/* the screen's process (its name as the kernel cuts it), 0 = none */
+static int screen_pid(void)
+{
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	int pid = 0;
+	while (d && !pid && (e = readdir(d))) {
+		char p[300], n[32] = "";
+		if (atoi(e->d_name) <= 0) continue;
+		snprintf(p, sizeof p, "/proc/%s/comm", e->d_name);
+		FILE *f = fopen(p, "r");
+		if (f && fgets(n, sizeof n, f) && !strcmp(n, "glassine-rscree\n")) pid = atoi(e->d_name);
+		if (f) fclose(f);
+	}
+	if (d) closedir(d);
+	return pid;
+}
+
+/* stopped, seen in its state; 1 = it is */
+static int stopped(int pid)
+{
+	char p[64], l[256];
+	snprintf(p, sizeof p, "/proc/%d/stat", pid);
+	for (int i = 0; i < 200; i++) {
+		FILE *f = fopen(p, "r");
+		char *s = f && fgets(l, sizeof l, f) ? strrchr(l, ')') : NULL;
+		int t = s && s[1] && s[2] == 'T';
+		if (f) fclose(f);
+		if (t) return 1;
+		usleep(10000);
+	}
+	return 0;
+}
+
 /* until PAGE takes input; 1 = it did */
 static int until_ready(const char *pg, long limit_ms)
 {
@@ -194,7 +236,7 @@ int main(int argc, char **argv)
 		if (!*l || *l == '#') continue;
 		printf("QTEST info screen-drive: %s\n", l);
 		fflush(stdout);
-		char a[256] = "";
+		char a[256] = "", lbl[256] = "";
 		int n = 0;
 		if (sscanf(l, "wait %63s %d", a, &n) >= 1 && !strncmp(l, "wait ", 5)) {
 			long end = now_ms() + (n ? n : 120) * 1000L;
@@ -232,6 +274,26 @@ int main(int argc, char **argv)
 			usleep((useconds_t)n * 1000);
 			emit(kfd, EV_KEY, KEY_POWER, 0);
 			emit(kfd, EV_SYN, SYN_REPORT, 0);
+		} else if (sscanf(l, "again %255s %63s %d", lbl, a, &n) == 3 || sscanf(l, "keytap %255s %63s %d", lbl, a, &n) == 3) {
+			int again = *l == 'a', pid = again ? screen_pid() : 0;
+			for (char *q = lbl; *q; q++) if (*q == '_') *q = ' ';
+			int i = find(lbl);
+			if (i < 0) { qt(0, "no button %s", lbl); break; }
+			int u = b[i].x + b[i].w / 2, v = b[i].y + b[i].h / 2;
+			if (again) {
+				if (pid <= 0 || kill(pid, SIGSTOP) || !stopped(pid)) { qt(0, "%s: the screen can't be stopped", l); break; }
+				down(u, v); up(); down(rx, ry);
+				kill(pid, SIGCONT);
+			} else {
+				emit(kfd, EV_KEY, KEY_POWER, 1);
+				emit(kfd, EV_SYN, SYN_REPORT, 0);
+				usleep(100000);
+				down(u, v); usleep(80000); up();
+			}
+			qt(until_ready(a, 300000), again ? "the page %s came with a finger down again" : "the page %s came by a tap while the power key was down", a);
+			usleep((useconds_t)n * 1000);
+			if (again) up();
+			else { emit(kfd, EV_KEY, KEY_POWER, 0); emit(kfd, EV_SYN, SYN_REPORT, 0); }
 		} else if (!strcmp(l, "short")) {
 			key(100);
 			usleep(500000);

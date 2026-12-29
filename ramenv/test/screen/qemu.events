@@ -50,6 +50,30 @@ tap Start this one next
 keyearly confirm-select 1500
 sleep 1500
 page confirm-select
+tap Cancel
+wait cancelled 300
+tap Back to the start
+wait home 300
+tap Deployments
+wait deployments
+tap C
+wait deployment
+# the finger down again right after the tap, read together with it
+again Start_this_one_next confirm-select 1000
+sleep 1500
+page confirm-select
+tap Cancel
+wait cancelled 300
+tap Back to the start
+wait home 300
+tap Deployments
+wait deployments
+tap C
+wait deployment
+# the power key put down before the tap and held on
+keytap Start_this_one_next confirm-select 1500
+sleep 1500
+page confirm-select
 # now confirmed: select C
 tap Start C
 wait done 600
