@@ -700,6 +700,7 @@ boot image:
 | `recovery/<id>/initrd` | the whole initramfs |
 | `recovery/<id>/dtb` | the device's tree |
 | `recovery/<id>.manifest` | hashes, sizes, the base command line, `glassine-deploy`'s commit |
+| `recovery/<id>/recovery.manifest` | the same, for `glassine-bootimg recovery install <id>`, which takes the directory as it is |
 | `recovery/<id>.initramfs.manifest` | what the initramfs was built from |
 
 `<id>` is a kernel set's: the first 16 hex digits of the sha256 of the lines kernel

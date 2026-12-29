@@ -7,6 +7,8 @@
 #   recovery/<id>/vmlinuz    the recovery kernel's zImage, an EFI stub
 #   recovery/<id>/initrd     the recovery's initramfs, whole
 #   recovery/<id>/dtb        the device's tree
+#   recovery/<id>/recovery.manifest  the same as <id>.manifest: `glassine-bootimg recovery
+#                            install` takes the directory <id> as it is
 #   recovery/<id>.manifest   <id> as a kernel set's: the first 16 hex digits of the sha256
 #                            of the lines kernel_sha256, initrd_sha256, the base command
 #                            line, dtb_sha256
@@ -53,6 +55,7 @@ printf 'format=1\nid=%s\ndevice=%s\nrole=recovery\nrelease=%s\nkernel_sha256=%s\
 	"$(basename "$dtb" .dtb)" "$ds" "$(stat -c %s "$dtb")" "$cmd" > "$m"
 r=/run/recovery/$(basename "$ird" .cpio.gz).manifest
 grep -E '^(boot_commit|protocol|screen|panel)=' "$r" >> "$m"
+cp "$m" "$O/$id/recovery.manifest"
 cp "$r" "$O/$id.initramfs.manifest"
 chmod -R u=rwX,go=rX /out; find /out -exec touch -h -d @0 {} +
 cat "$m"
