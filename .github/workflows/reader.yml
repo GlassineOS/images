@@ -56,6 +56,8 @@ jobs:
         run: sh scripts/test-panel-waveform.sh
       - name: the Wi-Fi chip's power, with a made-up driver
         run: sh scripts/test-wifi-chip.sh
+      - name: the read-ahead ends without counting as a crash
+        run: sh scripts/test-preload-service.sh
       - name: The memory system's wait for the battery gauge, with a made-up battery
         run: sh scripts/test-reader-gauge.sh
       # the runner's processor may not run 32-bit ARM code itself
