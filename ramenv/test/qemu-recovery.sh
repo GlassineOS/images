@@ -173,6 +173,10 @@ RAMENV_DISK_WAIT=30
 RECOVERY_SYSTEM_LABEL=system_b
 RECOVERY_USERDATA_LABEL=userdata
 RECOVERY_USERDATA_PREFIX=media/glassine'
+other='RECOVERY_LABEL=glassine-recovery
+RECOVERY_OTHER_NAME=Android
+RECOVERY_OTHER_LABEL=recovery
+RECOVERY_OTHER_REASON=recovery'
 
 # --- usb: the composite gadget, the install writes of protocol version 2 --------------
 testcpio usb "$common
@@ -295,7 +299,8 @@ testcpio console "$common
 RAMENV_TRANSPORT=stream
 RAMENV_STREAM=/dev/ramread-stream
 RECOVERY_IDLE=30
-RECOVERY_TTYS=hvc0"
+RECOVERY_TTYS=hvc0
+$other"
 POOL=$W/vdc.img
 qemu console -device virtio-serial-pci -chardev socket,id=rr,path=$W/rc.sock,server=on,wait=off \
 	-device virtserialport,chardev=rr,name=glassine.ramread \
@@ -317,7 +322,13 @@ printf 'format=1\nwaveform.wbf test %s\n' "$(sha $D/glassine/waveform.wbf)" > $D
 truncate -s 16M $W/seed-fs.img
 mke2fs -q -t ext4 -d $D $W/seed-fs.img
 truncate -s 32M $W/vdd.img
-sgdisk -o -n 1:2048:+16M -c 1:vendor_b $W/vdd.img > /dev/null
+# next to it: this recovery's own partition and the other system's, each with a boot
+# image header (made up), not the same
+sgdisk -o -n 1:2048:+16M -c 1:vendor_b -n 2:0:+1M -c 2:recovery -n 3:0:+1M -c 3:glassine-recovery $W/vdd.img > /dev/null
+for n in 2:other 3:own; do
+	printf 'ANDROID!%s' "${n#*:}" | dd of=$W/vdd.img bs=512 conv=notrunc status=none \
+		seek="$(sgdisk -i "${n%%:*}" $W/vdd.img | sed -n 's/^First sector: \([0-9]*\).*/\1/p')"
+done
 dd if=$W/seed-fs.img of=$W/vdd.img bs=512 seek=2048 conv=notrunc status=none
 cp $W/pool.img $W/vds.img
 D0=$(sha $W/vdd.img)
@@ -327,7 +338,8 @@ RAMENV_STREAM=/dev/ramread-stream
 RECOVERY_IDLE=40
 RECOVERY_SCREEN=epd
 RECOVERY_DEVICE_LABEL=vendor_b
-RECOVERY_SCREEN_STATE=/run/glassine-rscreen.state"
+RECOVERY_SCREEN_STATE=/run/glassine-rscreen.state
+$other"
 T=$W/t/screen; mkdir -p $T/sbin
 cp /out/epd-sink $T/sbin/glassine-epdd
 cp /out/screen-drive $T/lib/qtest/screen-drive
@@ -341,6 +353,10 @@ if qemu screen -drive file=$W/vdd.img,format=raw,if=virtio -device virtio-serial
 	-chardev socket,id=rr,path=$W/rs.sock,server=on,wait=off -device virtserialport,chardev=rr,name=glassine.ramread
 then ok "screen: the guest ended by itself ($(($(date +%s) - t0)) s)"; else bad "screen: qemu exit (timeout or failure)"; fi
 qtest screen
+grep -aq 'glassine-ramenv: the recovery of Android is in recovery' $W/screen.log && ok "screen: the other system's recovery found" \
+	|| bad "screen: the other system's recovery not found"
+grep -aq 'glassine-ramenv: no recovery of Android to hand over to' $W/console.log && ok "console: no partition of its own: no hand-over" \
+	|| bad "console: a hand-over offered without the partitions"
 grep -aq 'glassine-screen: waveform waveform.wbf from the seed on /dev/vdd1 (8192 bytes)' $W/screen.log \
 	&& ok "screen: the start script read the waveform from the seed (debugfs, sha256 checked)" || bad "screen: the waveform from the seed"
 grep -aq 'QTEST info screen-drive: the script ended (0 failed)' $W/screen.log && ok "screen: screen-drive ran its whole script" \

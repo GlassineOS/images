@@ -248,7 +248,7 @@ static int wrap(const struct rs_font *f, int x, int y, int w, const char *s, uin
 /* ---- the page: what is drawn, its buttons --------------------------------------- */
 
 enum { A_NONE, A_DEPS, A_RESET, A_DIAG, A_RESTART, A_RETRY, A_BACK, A_DEP, A_SELECT, A_REMOVE,
-       A_ROLLBACK, A_MORE, A_CANCEL, A_CONFIRM, A_RESET_SYS, A_RESET_FULL, A_NORMAL, A_LOADER, A_DISCARD };
+       A_ROLLBACK, A_MORE, A_CANCEL, A_CONFIRM, A_RESET_SYS, A_RESET_FULL, A_NORMAL, A_LOADER, A_DISCARD, A_OTHER };
 
 #define NBTN 16
 struct button { int x, y, w, h, act, arg; char label[96]; };
@@ -402,7 +402,7 @@ struct dep { char id[IDLEN], state[16], base[128], present[8], created[40], size
 static struct dep deps[NDEP];
 static int ndep, dep_cut, st_status = -1;
 static char st_raw[4096], st_raw_full[16384], rec_boot[48], rec_build[24], rec_device[48], machine[96], kernel[96],
-	    actions[128], cur[IDLEN], prev[IDLEN], cand[IDLEN], tries[8], failedid[IDLEN];
+	    actions[128], cur[IDLEN], prev[IDLEN], cand[IDLEN], tries[8], failedid[IDLEN], other[64];	/* other: whose recovery the core hands over to */
 
 /* the value of KEY=... in a tab-separated porcelain record; -1 when it was cut to fit */
 static int pfield(const char *rec, const char *key, char *out, size_t n)
@@ -455,7 +455,7 @@ static int status(void)
 	snprintf(st_raw, sizeof st_raw, "%s", s);
 	snprintf(st_raw_full, sizeof st_raw_full, "%s", s);
 	ndep = dep_cut = 0;
-	*cur = *prev = *cand = *tries = *failedid = *actions = 0;
+	*cur = *prev = *cand = *tries = *failedid = *actions = *other = 0;
 	if (st_status == ST_OK) {
 		char r[256];
 		sline(s, "recovery", r, sizeof r);
@@ -464,6 +464,7 @@ static int status(void)
 		word(r, "device", rec_device, sizeof rec_device);
 		sline(s, "machine", machine, sizeof machine);
 		sline(s, "kernel", kernel, sizeof kernel);
+		sline(s, "other-recovery", other, sizeof other);
 		snprintf(actions, sizeof actions, " ");
 		sline(s, "actions", actions + 1, sizeof actions - 2);
 		strcat(actions, " ");
@@ -818,7 +819,8 @@ static int next_event(struct ev *e, long ms)
 /* ---- the page shown, its choice ------------------------------------------------- */
 
 static void page_idle(long left_s);
-static void page_restarting(const char *why);
+#define STARTS_NORMALLY "The device starts normally now."
+static void page_restarting(const char *why, const char *to);
 
 /* shows the page drawn on the surface and waits for a button to be chosen; its index.
  * Watches the idle time meanwhile: near its end it says so (no request), and the
@@ -854,7 +856,7 @@ static int choose(void)
 				long t = restarting ? end_at + 30000 - now_ms() : end_at - now_ms();
 				if (t <= 0) {
 					if (restarting) { idle_passed = 1; break; }	/* another client keeps it up */
-					page_restarting("Nobody has used the recovery for a while.");
+					page_restarting("Nobody has used the recovery for a while.", STARTS_NORMALLY);
 					write_state(1);
 					restarting = 1;
 					continue;
@@ -947,13 +949,13 @@ static void page_idle(long left_s)
 	show();
 }
 
-static void page_restarting(const char *why)
+static void page_restarting(const char *why, const char *to)
 {
 	new_page("restarting");
 	header("Restarting");
 	para(F_BODY, why, 0);
 	py += 30;
-	para(F_BODY, "The device starts normally now.", 0);
+	para(F_BODY, to, 0);
 	show();
 }
 
@@ -1311,19 +1313,33 @@ static void restart_page(void)
 	header("Restart");
 	row(A_NORMAL, 0, "Normal start", "The device starts as it does without the recovery.");
 	row(A_LOADER, 0, "Boot loader", "The device restarts into its boot loader.");
+	char t[256];
+	if (*other) {
+		snprintf(t, sizeof t, "%s recovery", other);
+		char sub[160];
+		snprintf(sub, sizeof sub, "The recovery of the other system, for %s only.", other);
+		row(A_OTHER, 0, t, sub);
+	}
 	row(A_BACK, 0, "Back", NULL);
 	footer(1);
 	int c = btn[choose()].act;
 	if (c == A_BACK) return;
-	new_page(c == A_NORMAL ? "confirm-restart" : "confirm-loader");
-	header(c == A_NORMAL ? "Restart now into the normal start?" : "Restart to the boot loader?");
+	new_page(c == A_NORMAL ? "confirm-restart" : c == A_LOADER ? "confirm-loader" : "confirm-other");
+	snprintf(t, sizeof t, "Restart into the %s recovery?", other);
+	header(c == A_NORMAL ? "Restart now into the normal start?" : c == A_LOADER ? "Restart to the boot loader?" : t);
+	if (c == A_OTHER) {
+		snprintf(t, sizeof t, "It looks after %s: its system, its backups, its updates. It can’t repair GlassineOS.", other);
+		para(F_BODY, t, 0);
+	}
 	para(F_BODY, "Nothing on the device changes.", 0);
 	foot_buttons(A_CANCEL, "Cancel", A_CONFIRM, "Restart");
 	footer(1);
 	if (btn[choose()].act != A_CONFIRM) return;
-	page_restarting(c == A_NORMAL ? "You asked for the normal start." : "You asked for the boot loader.");
+	if (c == A_NORMAL) page_restarting("You asked for the normal start.", STARTS_NORMALLY);
+	else if (c == A_LOADER) page_restarting("You asked for the boot loader.", "The boot loader starts now.");
+	else page_restarting("You asked for the other system’s recovery.", "It starts now.");
 	char *a;
-	int st = rq(OP_REBOOT, c == A_NORMAL ? REBOOT_NORMAL : REBOOT_BOOTLOADER, NULL, 0, &a, NULL, NULL);
+	int st = rq(OP_REBOOT, c == A_NORMAL ? REBOOT_NORMAL : c == A_LOADER ? REBOOT_BOOTLOADER : REBOOT_OTHER_RECOVERY, NULL, 0, &a, NULL, NULL);
 	if (st == ST_OK) sleep(30);
 	char note[64];
 	snprintf(note, sizeof note, "(status %d)", st);

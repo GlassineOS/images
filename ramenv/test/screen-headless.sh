@@ -57,6 +57,9 @@ run idle /src/test/screen/idle.events 9 full
 run empty /src/test/screen/empty.events 600 empty
 run glyphs /src/test/screen/glyphs.events 600 full
 run long /src/test/screen/long.events 600 long
+run other /src/test/screen/other.events 600 full --other Android
+[ "$(grep -c '^REQ op=4 ' $W/other.core.log)" = 1 ] && grep -q '^REQ op=4 index=2 ' $W/other.core.log \
+	&& ok "other: one REBOOT, target 2, after the confirmation (the cancel asked for none)" || bad "other: the REBOOT requests"
 # no core: the page that says so
 printf 'await no-core\nshot no-core\nquit\n' > $W/nocore.events
 mkdir -p $W/shots/nocore
@@ -68,7 +71,7 @@ grep -c CONFIRMED $W/main.core.log | { read -r c; [ "$c" = 5 ] && ok "main: 5 op
 
 # the goldens: every explicit shot, and the working page (it takes no input, so the
 # script can't shoot it: the client shoots each such page as shown-NAME)
-for d in main idle empty glyphs long nocore; do
+for d in main idle empty glyphs long other nocore; do
 	for p in $W/shots/$d/*.pgm; do
 		b=$(basename "$p" .pgm)
 		case $d:$b in main:shown-working) b=working ;; *:shown-*) continue ;; esac

@@ -1,0 +1,19 @@
+# the hand-over to the other system's recovery: offered when the core names one, asked
+# before it is done (docs/recovery.md, "The other system's recovery")
+await home
+tap Restart
+await restart
+shot restart-other
+tap Android recovery
+await confirm-other
+shot confirm-other
+tap Cancel
+await home
+tap Restart
+await restart
+tap Android recovery
+await confirm-other
+tap Restart
+# the stand-in core answers and restarts nothing: after 30 s the client says so
+await restart-failed
+quit
