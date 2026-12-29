@@ -631,9 +631,10 @@ These are the RAM environment's rules, with these additions:
     with uinput and goes through `ramenv/test/screen/qemu.events`, reading the page and
     its buttons from the client's state file and tapping where they are drawn (the
     adapter's rotation applied):
-    - select C cancelled; then three tries to skip its confirmation: taps on the confirm
+    - select C cancelled; then five tries to skip its confirmation: taps on the confirm
       button from before the page took input, a finger and the power key held from
-      before it until after it: the page stays;
+      before it until after it, a finger down again that the screen reads together with
+      the tap before it, and the power key held from before that tap: the page stays;
     - select C, rollback to B and reset system confirmed by touch;
     - full reset with the power key alone (moved to, chosen, cancelled);
     - diagnostics; restart cancelled;
