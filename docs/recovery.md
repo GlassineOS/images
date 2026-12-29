@@ -14,11 +14,14 @@ and resets". So it is built here from the same sources:
 - the same init;
 - the same device config.
 
-Status: built and tested in QEMU (below). It has not run on a device.
+Status: built and tested in QEMU (below). First started on a Note Air on 2026-12-29, from
+its own partition: picked in the loader's start menu, then restarted into the other
+system's recovery (TWRP). No reset, rollback or other operation has been used on a device.
 
 A person reaches the recovery on its screen (e-ink, touch and the power key; FR-006,
 [below](#the-screen)) or through the text menu on the USB serial function; a computer
-reaches it over the vendor interface. The screen has run in QEMU only (no panel there).
+reaches it over the vendor interface. The tests run the screen in
+QEMU, without a panel.
 
     docker buildx build --platform linux/arm64 --target recovery-export \
         --build-arg DEVICE=onyx-noteair -o type=local,dest=out .
@@ -672,9 +675,9 @@ Not covered:
   connection at once);
 - CI: `scripts/test-ramenv.sh` runs by hand, no workflow runs it (`recovery.yml` runs
   `scripts/test-recovery.sh`);
-- the screen on the device: the panel, glassine-epdd with the real waveform, the touch
-  coordinates' rotation, how the pages look on e-ink, and the frontlight (its driver is
-  built in, but nothing sets a brightness: the page is lit by the room);
+- the frontlight on the device (its driver is built in, but nothing sets a brightness: the
+  page is lit by the room). The panel, the pages on e-ink and touch were tried by a person
+  on a Note Air on 2026-12-29 and worked;
 - a device data seed made by glassine-deploy (the QEMU seed is made by the test).
 
 ## The other system's recovery
