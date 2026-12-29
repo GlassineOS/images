@@ -828,6 +828,16 @@ static void page_idle(long left_s);
 #define STARTS_NORMALLY "The device starts normally now."
 static void page_restarting(const char *why, const char *to);
 
+/* a page is on the panel: input counts from SETTLE_MS on. A finger or the power key that
+ * is down by now was put there for the page before, even where one read held its press
+ * together with the tap that left that page: it counts for nothing until it is lifted */
+static void settle(void)
+{
+	ready_at = now_ms() + SETTLE_MS;
+	if (t_down) t_ignore = 1;
+	if (k_down) k_ignore = 1;
+}
+
 /* shows the page drawn on the surface and waits for a button to be chosen; its index.
  * Watches the idle time meanwhile: near its end it says so (no request), and the
  * page comes back with the next input */
@@ -837,13 +847,7 @@ static int choose(void)
 	if (!saved) saved = malloc((size_t)SW * SH);
 	if (nbtn) focus_ring(focus, 1);	/* where the power key is */
 	push(NULL, 0);
-	ready_at = now_ms() + SETTLE_MS;
-	/* >>glassine-extra */
-	/* a finger or the power key already down was put there for the page before: its
-	 * press can have been read together with the tap that left that page */
-	if (t_down) t_ignore = 1;
-	if (k_down) k_ignore = 1;
-	/* <<glassine-extra */
+	settle();
 	write_state(1);
 	rs_say("page %s", page);
 	for (;;) {
@@ -882,7 +886,7 @@ static int choose(void)
 			focus = sf;
 			snprintf(page, sizeof page, "%s", sp);
 			push(NULL, 0);
-			ready_at = now_ms() + SETTLE_MS;
+			settle();
 			write_state(1);
 			rs_say("page %s", page);
 			continue;

@@ -62,7 +62,8 @@ if [ -f /etc/glassine/recovery.version ] && [ "${RECOVERY_USB_SERIAL:-}" = yes ]
 		$B sleep 1
 		printf '\r' > /dev/ttyACM0
 		i=0
-		while ! $B grep -q '== GlassineOS recovery' /tmp/acm && [ $i -lt 60 ]; do $B sleep 1; i=$((i + 1)); done
+		# until its last checked line: the heading comes first, the rest a moment later
+		while ! $B grep -q '  (none)' /tmp/acm && [ $i -lt 60 ]; do $B sleep 1; i=$((i + 1)); done
 		# the usb run has no pool (the install case): the menu says there is no deployment
 		$B grep -q '== GlassineOS recovery' /tmp/acm && $B grep -q '^Deployments:' /tmp/acm && $B grep -q '  (none)' /tmp/acm \
 			&& echo "QTEST ok   the menu answers over the USB serial (host /dev/ttyACM0): $($B grep -c . /tmp/acm) lines, no deployment listed" \
