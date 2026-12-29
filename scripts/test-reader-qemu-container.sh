@@ -17,6 +17,8 @@
 #            powered-off hibernate left, read without mounting; select: the deployment
 #            in /o/dep selected in state/deploy, as a change while the image waits;
 #            check: both file systems, and nothing before partition 3 written
+#   kern     privileged: the eMMC of the kernel part (/o/kern.img) at its end: boot
+#            areas and MBR untouched, both file systems (their journals replayed)
 # Environment: POOL, BOOTIMG (under /r), BASE, KREL (check).
 set -eu
 MIB=1048576
@@ -143,6 +145,23 @@ check)
 	umount /u; losetup -d "$l"
 	[ "$N" != 1 ] || echo "$dep" > /o/dep
 	;;
+kern)
+	F=/o/kern.img
+	apk add -q --no-progress btrfs-progs e2fsprogs losetup >/dev/null
+	set +e
+	for i in $(seq 0 31); do [ -e /dev/loop$i ] || mknod /dev/loop$i b 7 $i; done
+	part() { losetup -f --show -r -o $((B + $1 * 512)) --sizelimit $(($2 * 512)) $F; }
+	[ "$(head -c $((B + 40960 * 512)) $F | sha256sum | cut -c1-64)" = "$(v low /o/emmc.img.info)" ]
+	res $? "after the kernel switches: the boot areas and everything before partition 1 are untouched"
+	[ "$(area $F 0 1 | sha256sum | cut -c1-64)" = "$(v mbr /o/emmc.img.info)" ]
+	res $? "after the kernel switches: the MBR is untouched"
+	l=$(part $P3 $P3N)
+	btrfs check --readonly "$l" > /tmp/c 2>&1; res $? "after the kernel switches: the system partition (btrfs) is clean"
+	losetup -d "$l"
+	l=$(part $P4 $((END - P4)))
+	e2fsck -fn "$l" > /tmp/c 2>&1; res $? "after the kernel switches: partition 4 (ext4) is clean"
+	losetup -d "$l"
+	;;
 hib)
 	W=$2 F=/o/hib.img
 	apk add -q --no-progress btrfs-progs e2fsprogs e2fsprogs-extra losetup >/dev/null
@@ -183,5 +202,5 @@ hib)
 	esac
 	;;
 *)
-	echo "usage: $0 kit|emmc FILE|put|check N|hib state|select|check" >&2; exit 2 ;;
+	echo "usage: $0 kit|emmc FILE|put|check N|hib state|select|check|kern" >&2; exit 2 ;;
 esac

@@ -27,8 +27,15 @@
 #   update        after first-start: a second base is received and staged as an update
 #                 (scripts/test-reader-qemu-update-agent.sh): account, setting and files
 #                 stay, then back to the first deployment
+#   kernel        after first-start, on a copy of its storage: the updater's kernel
+#                 switch, HANDOFF=bootpart-test (scripts/test-reader-qemu-kernel-agent.sh).
+#                 The harness plays the boot loader: slot 2 once after a restart with
+#                 reason recovery, else slot 1, and each start's kernel, ramdisk and
+#                 command line are read from that slot's bytes. A candidate is accepted
+#                 and written to slot 1; one whose initramfs hangs, and one cut by a
+#                 power loss before the accept, leave slot 1 as it was
 #
-#   scripts/test-reader-qemu.sh [memory|first-start|hibernate|update]      default: all
+#   scripts/test-reader-qemu.sh [memory|first-start|hibernate|update|kernel]   default: all
 #   exit 0 = every QTEST check passed
 #
 # Needs docker (buildx with arm/v7 emulation, privileged containers), python3, git and
@@ -40,7 +47,7 @@ set -eu
 P=$(cd "$(dirname "$0")/.." && pwd)
 O=$P/.out/test-reader-qemu
 what=${1:-all}
-case $what in all|memory|first-start|hibernate|update) ;; *) sed -n 's/^#   //p' "$0" >&2; exit 2 ;; esac
+case $what in all|memory|first-start|hibernate|update|kernel) ;; *) sed -n 's/^#   //p' "$0" >&2; exit 2 ;; esac
 D=tolino-vision3hd
 pin() { sed -n "s/^ARG $1=//p" "$P/Dockerfile" | head -n 1; }
 die() { echo "test-reader-qemu: $*" >&2; exit 1; }
@@ -58,7 +65,7 @@ own; rm -rf "${O:?}"; mkdir -p "$O"
 cleanup() {
 	own
 	[ "${QTEST_KEEP:-}" = 1 ] || rm -rf "${O:?}"/*.img "${O:?}"/*.cpio.gz "${O:?}"/base.tar "${O:?}"/artifacts \
-		"${O:?}"/release "${O:?}"/k "${O:?}"/kit "${O:?}"/ramenv "${O:?}"/ird
+		"${O:?}"/release "${O:?}"/k "${O:?}"/kit "${O:?}"/ramenv "${O:?}"/ird "${O:?}"/slot.*
 }
 trap cleanup EXIT
 # the Reader's kernel and device tree, pulled from the registry (or built)
@@ -87,7 +94,7 @@ run() {
 	card=${CARD:-"-drive if=none,id=e,file=/o/$4,format=raw -device emmc,drive=e,boot-partition-size=1048576"}
 	docker run --rm ${5:-} -v "$O":/o "$ALPINE" sh -c "apk add -q --no-progress qemu-system-arm >/dev/null && \
 		timeout $TO qemu-system-arm -M virt,highmem=off -cpu cortex-a15 -smp 2 -m 512 -nographic -no-reboot -nic none \
-		-kernel /o/kit/Image -initrd /o/$2 -append '$3 console=ttyAMA0' \
+		-kernel /o/${QKERNEL:-kit/Image} -initrd /o/$2 -append '$3 console=ttyAMA0' \
 		-device sdhci-pci $card" > "$O/$1.log" 2>&1 || rc=$?
 	! grep -aq 'qemu-system-arm: terminating on signal' "$O/$1.log" || rc=124
 	if [ $rc = 0 ]; then echo "QTEST ok $1: the machine restarted or powered off by itself" >> "$O/$1.log"
@@ -185,12 +192,13 @@ first_start() {
 	install -m 755 "$P/scripts/test-reader-qemu-agent.sh" "$Q/usr/local/sbin/qtest-reader"
 	install -m 755 "$P/scripts/test-reader-qemu-update-agent.sh" "$Q/usr/local/sbin/qtest-update"
 	install -m 755 "$P/scripts/test-reader-qemu-hibernate-agent.sh" "$Q/usr/local/sbin/qtest-hibernate"
+	install -m 755 "$P/scripts/test-reader-qemu-kernel-agent.sh" "$Q/usr/local/sbin/qtest-kernel"
 	install -m 644 "$P/scripts/test-reader-qemu-marker.py" "$Q/usr/local/sbin/qtest-marker.py"
 	cat > "$Q/etc/init.d/qtest-first-start" <<'SH'
 #!/sbin/openrc-run
 # scripts/test-reader-qemu.sh: the checks, once the system is up
 depend() { after *; }
-start() { setsid sh -c 'grep -qw qtest.hibernate /proc/cmdline && exec /usr/local/sbin/qtest-hibernate; /usr/local/sbin/qtest-update; /usr/local/sbin/qtest-reader; exec /usr/local/sbin/qtest-first-start' </dev/null >/dev/console 2>&1 & }
+start() { setsid sh -c 'grep -qw qtest.kernel /proc/cmdline && exec /usr/local/sbin/qtest-kernel; grep -qw qtest.hibernate /proc/cmdline && exec /usr/local/sbin/qtest-hibernate; /usr/local/sbin/qtest-update; /usr/local/sbin/qtest-reader; exec /usr/local/sbin/qtest-first-start' </dev/null >/dev/console 2>&1 & }
 SH
 	chmod 755 "$Q/etc/init.d/qtest-first-start"
 	# the invented waveform of the emulated eMMC (test-reader-qemu-container.sh)
@@ -226,10 +234,28 @@ DF
 	K=$O/k; mkdir -p "$K/modules/$KREL" "$K/boot/dtb" "$K/boot/initramfs" "$K/bootimg" "$K/select"
 	tar -C "$K/modules/$KREL" -xf "$O/kit/modules.tar"
 	printf 'format=1\nrelease=%s\nprovides=\nfeatures=\n' "$KREL" > "$K/modules/$KREL/kernel.manifest"
+	# kernel: the boot loader of that part starts what the slots hold, so the release needs a
+	# real boot image, packed by the base's own packer. Stand-ins: the generic kernel as the
+	# module set's zImage, with its release once more in a gzip stream behind it (the packer
+	# and the tools read a zImage's release from gzip, xz or lzo; the generic kernel may use
+	# another compression); the placeholder device tree, appended to it and ignored by QEMU;
+	# and provides= in the kernel's record (below)
 	echo placeholder > "$O/dtb"; DSHA=$(sha256sum < "$O/dtb" | cut -c1-64); DTB=$D@$(printf '%.16s' "$DSHA"); IMG=0000000000000000
 	mv "$O/dtb" "$K/boot/dtb/$DTB.dtb"; printf 'format=1\ndevice=%s\nsha256=%s\n' $D "$DSHA" > "$K/boot/dtb/$DTB.manifest"
 	cp "$O/ird/boot/initramfs/$IRD.cpio.gz" "$O/ird/boot/initramfs/$IRD.manifest" "$K/boot/initramfs/"
-	echo placeholder > "$K/bootimg/$IMG.img"
+	case $what in
+	kernel|all)
+		{ cat "$O/kit/Image"; printf 'Linux version %s (stand-in) ' "$KREL" | gzip -9n; } > "$K/modules/$KREL/zImage"
+		needs=$({ sed -n 's/^needs=//p' "$K/boot/initramfs/$IRD.manifest" 2>/dev/null || :
+			sed 's/#.*//' "$P"/stages/*/kernel-needs; } | tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' ')
+		printf 'format=1\nrelease=%s\nimage=zImage\nprovides=%s\nfeatures=\n' "$KREL" "$needs" > "$K/modules/$KREL/kernel.manifest"
+		tar -xOf "$O/base.tar" usr/lib/glassine-bootimg/glassine-bootimg-pack > "$O/pack.py" || die "the base has no boot image packer"
+		r=$(python3 -I "$O/pack.py" "$P/targets/$D/board.conf" "$K/modules/$KREL/zImage" "$K/boot/dtb/$DTB.dtb" \
+			"$O/ird/boot/initramfs/$IRD.cpio.gz" "$O/first.img" --expect-release "$KREL") || die "the packer refused"
+		IMG=${r#ID=}; IMG=${IMG%% *}
+		mv "$O/first.img" "$K/bootimg/$IMG.img" ;;
+	*) echo placeholder > "$K/bootimg/$IMG.img" ;;
+	esac
 	printf 'format=1\nid=%s\ndevice=%s\nkernel=%s\ndtb=%s\ninitramfs=%s\nsize=%s\nsha256=%s\n' $IMG $D "$KREL" "$DTB" "$IRD" \
 		"$(stat -c %s "$K/bootimg/$IMG.img")" "$(sha256sum < "$K/bootimg/$IMG.img" | cut -c1-64)" > "$K/bootimg/$IMG.manifest"
 	printf 'format=1\ndevice=%s\nkernel=%s\ndtb=%s\ninitramfs=%s\n' $D "$KREL" "$DTB" "$IRD" > "$K/select/$D"
@@ -379,12 +405,162 @@ update() {
 	has update3 'QTEST update test done' "the update and the way back ran to the end"
 }
 
+# slot N: what partition N of kern.img holds: "<glassine.img= of its header, or -> <sha256 of
+# the whole partition> <sha256 of the image>"
+slot() { python3 -I - "$O/kern.img" "$1" <<'PY'
+import hashlib, re, struct, sys
+f = open(sys.argv[1], 'rb')
+f.seek(2 * 1048576 + {'1': 40960, '2': 106496}[sys.argv[2]] * 512)
+p = f.read(65536 * 512)
+ks, _, rs, _, ss, _, _, page = struct.unpack_from('<8I', p, 8)
+up = lambda n: (n + page - 1) // page * page
+m = re.search(rb'glassine\.img=([0-9a-f]+)', p[64:576])
+n = page + up(ks) + up(rs) + up(ss)
+print(m.group(1).decode() if p[:8] == b'ANDROID!' and m else '-', hashlib.sha256(p).hexdigest(), hashlib.sha256(p[:n]).hexdigest())
+PY
+}
+# load N: the boot loader's read of partition N: slot.kernel, slot.initrd (the slot's ramdisk,
+# unchanged, and behind it the archive with the generic kernel's modules) and slot.cmdline
+load() { python3 -I - "$O" "$1" <<'PY'
+import struct, sys
+o = sys.argv[1]
+f = open(o + '/kern.img', 'rb')
+f.seek(2 * 1048576 + {'1': 40960, '2': 106496}[sys.argv[2]] * 512)
+p = f.read(65536 * 512)
+assert p[:8] == b'ANDROID!' and struct.unpack_from('<I', p, 40)[0] == 0, 'no boot image, header v0'
+ks, _, rs, _, _, _, _, page = struct.unpack_from('<8I', p, 8)
+up = lambda n: (n + page - 1) // page * page
+rd = p[page + up(ks):page + up(ks) + rs]
+open(o + '/slot.kernel', 'wb').write(p[page:page + ks])
+open(o + '/slot.initrd', 'wb').write(rd + b'\0' * (-len(rd) % 4) + open(o + '/shimk.cpio.gz', 'rb').read())
+open(o + '/slot.cmdline', 'w').write(p[64:576].split(b'\0')[0].decode() + '\n')
+PY
+}
+# same N WHAT TEST...: a check of start N made on the host
+same() {
+	n=$1 name=$2; shift 2
+	if "$@"; then echo "QTEST ok kern$n: $name"; else echo "QTEST FAIL kern$n: $name"; fi >> "$O/kern$n.log"
+}
+lacks() { ! grep -aq "$2" "$O/$1.log"; }
+# kstart N SLOT [hang|cut]: start N of the kernel part, from partition SLOT as the boot loader
+# chose it. hang: the guest is expected to stop in its initramfs; cut: the guest asks for the
+# power cut. Both end with QEMU killed (the power button held)
+kstart() {
+	echo "--- kernel, start $1 (slot $2)"; tick
+	load "$2" || die "start $1: slot $2 holds nothing to start"
+	CMD_SLOT="$(cat "$O/slot.cmdline") rdinit=/qtest-init qtest.kernel"
+	QKERNEL=slot.kernel
+	if [ -z "${3:-}" ]; then
+		run "kern$1" slot.initrd "$CMD_SLOT" kern.img
+	else
+		cut=qtest-reader-kern-$$ marker='this initramfs hangs here'
+		[ "$3" != cut ] || marker='cut the power now'
+		rm -f "$O/kern$1.log"
+		run "kern$1" slot.initrd "$CMD_SLOT" kern.img "--name $cut" &
+		n=0
+		until grep -aq "$marker" "$O/kern$1.log" 2>/dev/null; do
+			kill -0 $! 2>/dev/null && [ $n -lt $((TO * 5)) ] || break
+			sleep 0.2; n=$((n + 1))
+		done
+		# a hang: a minute on, the machine still runs and nothing has moved
+		[ "$3" != hang ] || sleep 60
+		alive=no; ! kill -0 $! 2>/dev/null || alive=yes
+		docker kill "$cut" >/dev/null 2>&1 || :
+		wait $! || :
+		# the kill is this start's end: run's own verdict on it doesn't count
+		sed -i "/^QTEST ok kern$1: the machine\|^QTEST FAIL kern$1: QEMU exit/d" "$O/kern$1.log"
+		same "$1" "the machine was still running when the power was cut" [ $alive = yes ]
+		has "kern$1" "$marker" "the guest got as far as: $marker"
+	fi
+	QKERNEL=''
+	own
+	# a check the guest printed onto an unfinished line of the init system's: on a line of its
+	# own, where the count at the end finds it (a FAIL too)
+	sed -i 's/\(..*\)\(QTEST \(ok\|FAIL\) \)/\1\n\2/' "$O/kern$1.log"
+	# the boot loader: the second slot once, after a restart with reason recovery (the
+	# request is cleared before the load, so whatever else happens, the first slot follows)
+	NEXT=1
+	! grep -aq "reboot: Restarting system with command 'recovery'" "$O/kern$1.log" || NEXT=2
+	grep -a 'glassine-bootimg:\|kernel trial\|reboot: Restarting\|Kernel panic' "$O/kern$1.log" | sed 's/\r$//; s/^/    /'
+	show "kern$1"; tock "kernel, start $1"
+}
+# candidate_of N X: the id the guest said candidate X has, in start N's log
+candidate_of() { sed -n "s/.*QTEST info candidate $2 \([0-9a-f]*\).*/\1/p" "$O/kern$1.log" | head -n 1; }
+
+# after first_start, on a copy of its emulated storage
+kernel_switch() {
+	echo "== the kernel switch (HANDOFF=bootpart-test)"
+	cp --sparse=always "$O/emmc.img" "$O/kern.img"
+	mkdir -p "$O/shimk/lib/qtest"; cp "$O/kit/mods"/* "$O/shimk/lib/qtest/"
+	# the generic kernel's modules, then the slot's own /init
+	cat > "$O/shimk/qtest-init" <<'SH'
+#!/bin/busybox sh
+/bin/busybox mkdir -p /proc
+/bin/busybox mount -t proc proc /proc 2>/dev/null
+while read -r m; do /bin/busybox insmod /lib/qtest/$m; done < /lib/qtest/load.list
+/bin/busybox umount /proc
+[ ! -e /qtest-mark ] || { read -r m < /qtest-mark; echo "QTEST info the slot's ramdisk is marked $m"; }
+exec /init
+SH
+	chmod 755 "$O/shimk/qtest-init"
+	(cd "$O/shimk" && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet | gzip -9n) > "$O/shimk.cpio.gz"
+	read -r _ a1 _ <<EOF
+$(slot 1)
+EOF
+	read -r _ a2 _ <<EOF
+$(slot 2)
+EOF
+	NEXT=1
+	# start:slot the boot loader must choose:how it ends:the ramdisk's mark
+	for s in 1:1:: 2:2::B 3:1::B 4:2:hang:C 5:1::B 6:1::B 7:2:cut:D 8:1::B; do
+		IFS=: read -r n want how mark <<EOF
+$s
+EOF
+		got=$NEXT
+		kstart "$n" "$got" "$how"
+		same "$n" "the boot loader started slot $want" [ "$got" = "$want" ]
+		[ -z "$mark" ] || has "kern$n" "the slot's ramdisk is marked $mark" "the ramdisk is the one installed as $mark"
+		read -r i1 h1 m1 <<EOF
+$(slot 1)
+EOF
+		read -r i2 h2 m2 <<EOF
+$(slot 2)
+EOF
+		case $n in
+		1) b=$(candidate_of 1 B)
+		   same 1 "slot 1's bytes are unchanged" [ "$h1" = "$a1" ]
+		   same 1 "slot 2 holds the candidate ($i2)" [ -n "$b" -a "$i2" = "$b" -a "$h2" != "$a2" ] ;;
+		2) b1=$h1
+		   same 2 "slot 1 holds the accepted image ($i1), byte for byte the one tried from slot 2" [ "$i1" = "$b" -a "$m1" = "$m2" ] ;;
+		3) c=$(candidate_of 3 C)
+		   same 3 "slot 1's bytes are unchanged" [ "$h1" = "$b1" ]
+		   same 3 "slot 2 holds the candidate C ($i2)" [ -n "$c" -a "$i2" = "$c" ] ;;
+		6) d=$(candidate_of 6 D)
+		   same 6 "slot 1's bytes are unchanged" [ "$h1" = "$b1" ]
+		   same 6 "slot 2 holds the candidate D ($i2)" [ -n "$d" -a "$i2" = "$d" ] ;;
+		*) same "$n" "slot 1's bytes are unchanged" [ "$h1" = "$b1" ] ;;
+		esac
+		# every start the guest is meant to finish says so
+		case $n in
+		4) same 4 "the initramfs never finished: no try was taken" lacks kern4 'kernel trial of image' ;;
+		8) has kern8 'QTEST kernel test done' "the kernel test ran to the end" ;;
+		*) has "kern$n" "QTEST kernel phase $((n < 4 ? n : n - 1)) done" "the guest's checks of this start ran to their end" ;;
+		esac
+		case $n in 2|7) has "kern$n" "kernel trial of image .*: its try taken" "the initramfs took the trial's try" ;; esac
+	done
+	docker run --rm --privileged -v "$O":/o -v "$C":/c.sh:ro "$ALPINE" sh /c.sh kern > "$O/kerncheck.log" 2>&1 ||
+		echo "QTEST FAIL after the kernel switches: the disk check ran" >> "$O/kerncheck.log"
+	own
+	cat "$O/kerncheck.log"
+}
+
 case $what in
 memory) memory ;;
 first-start) first_start ;;
 hibernate) first_start; hibernate ;;
 update) first_start; update ;;
-all) memory; first_start; hibernate; update ;;
+kernel) first_start; kernel_switch ;;
+all) memory; first_start; hibernate; kernel_switch; update ;;
 esac
 pass=$(cat "$O"/*.log | grep -ac '^QTEST ok' || true)
 fail=$(cat "$O"/*.log | grep -ac '^QTEST FAIL' || true)
