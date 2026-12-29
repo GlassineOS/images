@@ -1,0 +1,31 @@
+#!/bin/sh
+# Wi-Fi switched off: the chip loses its power too. Without this it stays on, and with it the
+# controller and the clock it hangs on. The driver gives the chip's power up when it is
+# unloaded (cap-power-off-card in the device tree) and powers it up again when loaded.
+# NetworkManager keeps the switch in its state file; this waits for a change of that file.
+# In standby the driver does the same by itself.
+state=${GLASSINE_NM_STATE:-/var/lib/NetworkManager}
+wait=${GLASSINE_WIFI_WAIT:-5}	# seconds it stays off first: the switch may be tapped twice
+
+off() { grep -qsx 'WirelessEnabled=false' "$state/NetworkManager.state"; }
+
+apply() {
+	if off; then
+		[ -d "${GLASSINE_SYS_MODULE:-/sys/module}/brcmfmac" ] || return 0
+		n=0
+		while [ $n -lt "$wait" ]; do sleep 1; off || return 0; n=$((n + 1)); done
+		modprobe -r brcmfmac_wcc brcmfmac || echo "glassine-wifi-chip: the driver stays loaded" >&2
+		# switched on while it was unloading
+		off || modprobe brcmfmac
+	else
+		[ -d "${GLASSINE_SYS_MODULE:-/sys/module}/brcmfmac" ] || modprobe brcmfmac
+	fi
+}
+
+mkdir -p "$state"
+inotifyd - "$state:wyn" | {
+	apply
+	while IFS="$(printf '\t')" read -r _ _ file; do
+		[ "$file" = NetworkManager.state ] && apply
+	done
+}
