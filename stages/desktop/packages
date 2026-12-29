@@ -5,9 +5,13 @@
 # the person's calendars and contacts (GlassineOS/pim: the store, the account service the
 # session starts, the sync, gnome-keyring for its secrets). Which display the session
 # draws on is the device's stage's to say (/etc/glassine/display.conf, spec 005).
+# Handwriting is read with model 10 (English and German, for non-commercial use), named in
+# rootfs/etc/glassine/handwriting.conf; glassine-handwriting-model is the built-in set
+# beside it (model 2, English), which also holds what the font and the samples app use.
 foot
 glassine-handwriting
 glassine-handwriting-model
+glassine-handwriting-model10
 glassine-handwriting-samples
 glassine-home
 glassine-pim

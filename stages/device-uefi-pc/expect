@@ -13,3 +13,5 @@
 /etc/glassine/deploy.conf KEEP_UPDATES=4
 # the desktop draws on a display the kernel drives (spec 005, GlassineOS/shell spec 016)
 /etc/glassine/display.conf kind=drm
+# the handwriting model the desktop reads with (stages/desktop)
+/etc/glassine/handwriting.conf models=/usr/share/glassine/handwriting-model-10
