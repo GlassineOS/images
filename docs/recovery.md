@@ -674,9 +674,9 @@ Not covered:
   connection at once);
 - CI: `scripts/test-ramenv.sh` and `scripts/test-recovery.sh` run by hand, no workflow
   runs them;
-- the screen on the device: the panel, glassine-epdd with the real waveform, the touch
-  coordinates' rotation, how the pages look on e-ink, and the frontlight (its driver is
-  built in, but nothing sets a brightness: the page is lit by the room);
+- the frontlight on the device (its driver is built in, but nothing sets a brightness: the
+  page is lit by the room). The panel, the pages on e-ink and touch were tried by a person
+  on a Note Air on 2026-12-29 and worked;
 - a device data seed made by glassine-deploy (the QEMU seed is made by the test).
 
 ## The other system's recovery
