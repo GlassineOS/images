@@ -1,7 +1,8 @@
 #!/sbin/openrc-run
-# One slow core: go to full speed at 60 % load, not 95, and stay there ten times as long, so
-# a tap or a page is not drawn at the lowest clock. The governor (ondemand) is the kernel's
-# default.
+# One slow core: go to full speed at 60 % load, not 95, so a tap or a page is not drawn at
+# the lowest clock, and leave it as soon as the load is gone: staying ten times as long kept
+# an idle reader at full speed for a quarter of the time and made a short burst no faster.
+# The governor (ondemand) is the kernel's default.
 # shellcheck disable=SC2034  # read by openrc-run
 description="glassine: the processor speeds up sooner"
 
@@ -14,6 +15,6 @@ start() {
 	d=/sys/devices/system/cpu/cpufreq/ondemand
 	[ -d $d ] || return 0
 	ebegin "glassine-cpufreq: full speed from 60 % load"
-	echo 60 > $d/up_threshold && echo 10 > $d/sampling_down_factor
+	echo 60 > $d/up_threshold && echo 1 > $d/sampling_down_factor
 	eend $?
 }
