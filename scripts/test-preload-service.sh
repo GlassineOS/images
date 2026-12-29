@@ -11,9 +11,10 @@ docker run --rm --init -v "$P:/p:ro" "alpine:${ALPINE:-3.24}" sh -euc '
 	cp /p/usr/libexec/glassine-preload /usr/libexec/
 	# OpenRC passes only what it is told to
 	echo "rc_env_allow=\"GLASSINE_PRELOAD_WAIT\"" >> /etc/rc.conf; export GLASSINE_PRELOAD_WAIT=2
+	# (the kernel keeps 15 characters of a name)
 	rc-service glassine-preload start
-	pgrep -f "libexec/[g]lassine-preload" >/dev/null || { echo "FAIL it does not run"; exit 1; }
-	for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "libexec/[g]lassine-preload" >/dev/null || break; sleep 1; done
-	pgrep -f "libexec/[g]lassine-preload" >/dev/null && { echo "FAIL it does not end"; exit 1; }
+	pgrep glassine-preloa >/dev/null || { echo "FAIL it does not run"; exit 1; }
+	for i in 1 2 3 4 5 6 7 8 9 10; do pgrep glassine-preloa >/dev/null || break; sleep 1; done
+	pgrep glassine-preloa >/dev/null && { echo "FAIL it does not end"; exit 1; }
 	s=$(rc-service glassine-preload status 2>&1) || true
 	case $s in *started*) echo "ok   ended by itself, not crashed" ;; *) echo "FAIL $s"; exit 1 ;; esac'
