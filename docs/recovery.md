@@ -20,7 +20,8 @@ system's recovery (TWRP). No reset, rollback or other operation has been used on
 
 A person reaches the recovery on its screen (e-ink, touch and the power key; FR-006,
 [below](#the-screen)) or through the text menu on the USB serial function; a computer
-reaches it over the vendor interface. The screen has run in QEMU only (no panel there).
+reaches it over the vendor interface. The tests run the screen in
+QEMU, without a panel.
 
     docker buildx build --platform linux/arm64 --target recovery-export \
         --build-arg DEVICE=onyx-noteair -o type=local,dest=out .
