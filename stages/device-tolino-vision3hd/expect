@@ -1,7 +1,7 @@
 # What this device's finished tree must say (scripts/validate.sh, the validation stage):
 # FILE KEY=VALUE per line. The partitions, alike in deploy.conf and the
-# board keys, and the kernel hand-off through the second partition, on so that it can be
-# tested: a trial start has not yet been shown on the device (spec 006, FR-013).
+# board keys, and the kernel hand-off through the second partition: a trial
+# start is shown on the device, the return from a kernel that hangs is not (spec 006, FR-013).
 /etc/glassine/deploy.conf SYSTEM_DEV=PARTUUID=474c5352-03
 /etc/glassine/deploy.conf USERDATA_DEV=PARTUUID=474c5352-04
 /etc/glassine/deploy.conf KEEP_UPDATES=1
