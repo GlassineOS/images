@@ -670,8 +670,8 @@ Not covered:
   payload and answers, so a stalled client holds up the other connection until the
   idle reboot, at twice the idle time (a local write payload above 16 MiB ends its
   connection at once);
-- CI: `scripts/test-ramenv.sh` and `scripts/test-recovery.sh` run by hand, no workflow
-  runs them;
+- CI: `scripts/test-ramenv.sh` runs by hand, no workflow runs it (`recovery.yml` runs
+  `scripts/test-recovery.sh`);
 - the screen on the device: the panel, glassine-epdd with the real waveform, the touch
   coordinates' rotation, how the pages look on e-ink, and the frontlight (its driver is
   built in, but nothing sets a brightness: the page is lit by the room);
