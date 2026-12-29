@@ -673,8 +673,8 @@ Not covered:
   payload and answers, so a stalled client holds up the other connection until the
   idle reboot, at twice the idle time (a local write payload above 16 MiB ends its
   connection at once);
-- CI: `scripts/test-ramenv.sh` and `scripts/test-recovery.sh` run by hand, no workflow
-  runs them;
+- CI: `scripts/test-ramenv.sh` runs by hand, no workflow runs it (`recovery.yml` runs
+  `scripts/test-recovery.sh`);
 - the frontlight on the device (its driver is built in, but nothing sets a brightness: the
   page is lit by the room). The panel, the pages on e-ink and touch were tried by a person
   on a Note Air on 2026-12-29 and worked;
