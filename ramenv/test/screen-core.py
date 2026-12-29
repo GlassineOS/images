@@ -9,7 +9,7 @@ this core gave in its last status-9 answer to the same request, and that nothing
 confirmed that wasn't asked first. It is not the core: the QEMU run drives the screen
 against the real one.
 
-usage: screen-core.py SOCKET LOG {full|empty|long} [--hibernated]
+usage: screen-core.py SOCKET LOG {full|empty|long} [--hibernated] [--other NAME]
 (long: full, with a kept deployment whose id is longer than a line and one whose id
 is longer than the screen takes: left out, with a note)
 Runs until SIGTERM; then prints QTEST lines and exits 0 when all passed.
@@ -19,6 +19,7 @@ import gzip, hashlib, io, os, signal, socket, struct, sys, tarfile, threading
 REQ, RSP = struct.Struct('<4sHHIIQQ'), struct.Struct('<4sHHIHHQQ32s')
 path, logp, kind = sys.argv[1], sys.argv[2], sys.argv[3]
 hib = '--hibernated' in sys.argv
+other = sys.argv[sys.argv.index('--other') + 1] if '--other' in sys.argv else ''
 log = open(logp, 'w')
 fails = []
 issued = {}            # the request without its confirm line -> the token given
@@ -53,6 +54,7 @@ def status_text():
          'kernel 7.3.0-sdm660.4098b5-g2c96773f2662', 'machine Onyx Boox Note Air', 'compatible onyx,noteair',
          'serial unknown', 'emmc-cid 150100444a54443452045a8d2f13a700', 'system /dev/mmcblk0p50',
          'userdata /dev/mmcblk0p48', 'actions select rollback reset reset-full remove']
+    if other: s.insert(-1, 'other-recovery ' + other)
     if kind == 'empty':
         s += ['status-exit 1', 'glassine-deploy: no system partition (SYSTEM_DEV is empty)', 'list-exit 1',
               'glassine-deploy: no system partition (SYSTEM_DEV is empty)']

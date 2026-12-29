@@ -184,6 +184,8 @@ Device config keys, in `ramenv/targets/<device>.conf` next to the `RAMENV_*` key
 | `RECOVERY_USERDATA_PREFIX` | glassine-deploy's `USERDATA_PREFIX` (`media/glassine`) |
 | `RECOVERY_IDLE` | seconds with no request from any client before the normal start (600) |
 | `RECOVERY_TOOL_LIMIT` | seconds a glassine-deploy run may take (900) |
+| `RECOVERY_LABEL`, `RECOVERY_SIZE` | the GPT name and the bytes of this recovery's own partition (the Note Air: `glassine-recovery`). The boot image stage refuses an image above it |
+| `RECOVERY_OTHER_NAME`, `RECOVERY_OTHER_LABEL`, `RECOVERY_OTHER_REASON` | the other system whose recovery this one can hand over to: its name as shown, its recovery's partition, the reboot reason that starts it (the Note Air: `Android`, `recovery`, `recovery`). [Below](#the-other-systems-recovery) |
 | `RECOVERY_USB_SERIAL` | `yes`: the menu's USB serial function |
 | `RECOVERY_TTYS` | the terminals the menu runs on (the Note Air: `ttyGS0`; it has no other text console) |
 
@@ -204,7 +206,8 @@ The response carries the request's version.
 
 | Op | Name | Host sends after the request | Payload |
 |---|---|---|---|
-| 1–7 | as in version 2 | | LIST's first line is `glassine-ramread 3` |
+| 1–3, 5–7 | as in version 2 | | LIST's first line is `glassine-ramread 3` |
+| 4 | REBOOT | nothing | as in version 2, and target 2: the other system's recovery ([below](#the-other-systems-recovery)); status 1 when there is none |
 | 8 | STATUS | nothing | text (below) |
 | 9 | DEPLOY | `length` bytes of text (≤ 4096): the request (below) | text: `exit N`, then glassine-deploy's output; or, with status 9, `confirm TOKEN` and what the action does |
 | 10 | DIAG | nothing | the diagnostics file (a gzip'ed tar, ≤ 16 MiB), its sha256 in the header |
@@ -238,6 +241,7 @@ serial <device tree serial-number, or unknown>
 emmc-cid <the eMMC's CID, or none>
 system <SYSTEM_DEV>
 userdata <USERDATA_DEV>
+[other-recovery <the other system's name>]
 actions select rollback reset reset-full [remove]
 status-exit N
 <glassine-deploy status --porcelain>
@@ -353,7 +357,7 @@ too). It offers exactly the menu's operations with the menu's confirmations (FR-
 | hibernated | when glassine-deploy says userdata holds a hibernated session (exit 4): discard it and go on (the core describes it again, with its own confirmation) or cancel |
 | working, done, failed, refused, cancelled | the operation's result in glassine-deploy's words |
 | diagnostics | collected by the core (DIAG), its sha256 checked, the files listed; the person is told the file is in the recovery's memory and that a computer reads it over USB with the GlassineOS installer |
-| restart | the normal start or the boot loader, confirmed; REBOOT |
+| restart | the normal start, the boot loader, or the other system's recovery where there is one, confirmed; REBOOT |
 | idle, restarting | before the core's idle restart: when, and that touching the screen or the power key keeps it up |
 | no core | the core doesn't answer; try again |
 
@@ -673,12 +677,33 @@ Not covered:
   built in, but nothing sets a brightness: the page is lit by the room);
 - a device data seed made by glassine-deploy (the QEMU seed is made by the test).
 
+## The other system's recovery
+
+A device that keeps another system keeps that system's recovery too (on the Note Air,
+TWRP for stock Android), and the recovery can restart into it (spec 008, Scenario 5).
+Each has a partition of its own. On the Note Air:
+
+| Partition | Holds | Started by |
+|---|---|---|
+| `glassine-recovery` | this recovery | the GlassineOS loader's answer `boot=recovery` (GlassineOS/boot `docs/handback.md`) |
+| `recovery` | the other system's | the reboot reason `recovery`, the boot control block, `fastboot oem reboot-recovery` |
+
+The boot loader reads the reboot reason before it runs the GlassineOS loader, so the
+hand-over is a restart with that reason and writes nothing. It is offered only when both
+partitions hold a boot image and the two headers differ. In every other case this
+recovery was started from `recovery` itself, or there is nothing to start, and the
+hand-over would come back here. The console and the screen say what the other recovery is
+for and ask before they restart; a computer asks with REBOOT target 2.
+
+Not run on a device. In QEMU: the finding of the partitions, both ways. In the unit and
+headless tests: the refusal without one, the pages, the request.
+
 ## Left for later
 
 - **The screen's boards.** Designs for its pages in GlassineOS/ui.
 - **Pin (FR-007).** glassine-deploy has no pin verb. `pin` is reserved in DEPLOY and
   answered "not offered" until boot defines it.
-- **Repair the boot (FR-009)** and **the hand-over to another system's recovery (Scenario 5)**.
+- **Repair the boot (FR-009).**
 - **Starting it (FR-002)**:
   - `reboot recovery` from the running system;
   - the fallback when the boot's tries run out. The Note Air's boot loader starts

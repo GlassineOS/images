@@ -8,7 +8,7 @@
  *   glassine-rcall SOCKET status
  *   glassine-rcall SOCKET deploy FILE      (the DEPLOY text; - = stdin)
  *   glassine-rcall SOCKET diag OUT         (the diagnostics file to OUT, its sha256 checked)
- *   glassine-rcall SOCKET reboot 0|1       (0 normal, 1 the boot loader)
+ *   glassine-rcall SOCKET reboot 0|1|2     (0 normal, 1 the boot loader, 2 the other system's recovery)
  *
  * Prints the answer's payload (diag: its size and sha256) and exits with the answer's
  * status (0 ok, 9 the operation needs a confirmation, 10 the tool failed, ...); 100 =
@@ -29,7 +29,7 @@ static int fail(const char *m)
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
-		fprintf(stderr, "usage: glassine-rcall SOCKET list|status|deploy FILE|diag OUT|reboot 0|1\n");
+		fprintf(stderr, "usage: glassine-rcall SOCKET list|status|deploy FILE|diag OUT|reboot 0|1|2\n");
 		return 2;
 	}
 	const char *op = argv[2], *arg = argc > 3 ? argv[3] : NULL;
@@ -47,7 +47,7 @@ int main(int argc, char **argv)
 		tn = fread(text, 1, 8192, f);
 		if (f != stdin) fclose(f);
 	} else if (!strcmp(op, "diag") && arg) code = OP_DIAG;
-	else if (!strcmp(op, "reboot") && arg && (!strcmp(arg, "0") || !strcmp(arg, "1"))) { code = OP_REBOOT; index = (uint32_t)(*arg - '0'); }
+	else if (!strcmp(op, "reboot") && arg && strlen(arg) == 1 && *arg >= '0' && *arg <= '2') { code = OP_REBOOT; index = (uint32_t)(*arg - '0'); }
 	else {
 		fprintf(stderr, "glassine-rcall: unknown operation %s\n", op);
 		return 2;
