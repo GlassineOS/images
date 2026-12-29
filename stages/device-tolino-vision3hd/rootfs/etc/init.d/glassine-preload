@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+# shellcheck disable=SC2034  # read by openrc-run
+description="glassine: the first start of the common programs is as quick as the next"
+command=/usr/libexec/glassine-preload
+command_background=yes
+pidfile=/run/glassine-preload.pid
+start_stop_daemon_args="--nicelevel 19 --ionice 3"
+
+depend() {
+	after glassine-session
+	keyword -docker -lxc -podman
+}
