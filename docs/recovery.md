@@ -14,7 +14,9 @@ and resets". So it is built here from the same sources:
 - the same init;
 - the same device config.
 
-Status: built and tested in QEMU (below). It has not run on a device.
+Status: built and tested in QEMU (below). First started on a Note Air on 2026-12-29, from
+its own partition: picked in the loader's start menu, then restarted into the other
+system's recovery (TWRP). No reset, rollback or other operation has been used on a device.
 
 A person reaches the recovery on its screen (e-ink, touch and the power key; FR-006,
 [below](#the-screen)) or through the text menu on the USB serial function; a computer
