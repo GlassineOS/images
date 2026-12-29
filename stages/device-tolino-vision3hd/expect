@@ -20,3 +20,5 @@
 /etc/glassine/epd.conf backend=mxc-epdc
 /etc/glassine/rotd.conf OUTPUT=EPD-1
 /etc/glassine/rotd.conf UPRIGHT=0
+# glassine-zram sets vm.swappiness itself: a value in sysctl.d would be lost
+/etc/glassine/zram SWAPPINESS=100
