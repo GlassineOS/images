@@ -265,6 +265,11 @@ def console_run(path):
     qt('Diagnostics: ' in t and 'identity.txt' in t, 'diagnostics from the menu: size, sha256 and the contents')
     c.send('')
     c.until('> ')
+    c.send('k')
+    t = c.until('back to the menu ', 60)
+    qt('Linux version' in t, 'the kernel log from the menu')
+    c.send('')
+    c.until('> ')
     # nothing more: the idle restart
 
 

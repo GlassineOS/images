@@ -75,6 +75,7 @@ EOT
 	case $acts in *" remove "*) echo "  d) delete a deployment" ;; esac
 	echo "  g) collect diagnostics                n) restart now (normal start)"
 	echo "  b) restart to the boot loader         q) refresh"
+	echo "  k) this start's kernel log"
 	other=$(printf '%s\n' "$s" | sed -n 's/^other-recovery //p')
 	[ -z "$other" ] || echo "  o) restart into the recovery of $other"
 	ask "> "
@@ -99,6 +100,8 @@ EOT
 			tar -tzf "$out" | sed 's/^/  /'
 		else echo "Diagnostics failed:"; printf '%s\n' "$r"; fi
 		rm -f "$out"
+		ask "Enter: back to the menu " ;;
+	k) dmesg
 		ask "Enter: back to the menu " ;;
 	n) ask "Restart now into the normal start? [y/N] "
 		case $REPLY in y|Y|yes) $RC reboot 0; sleep 30 ;; esac ;;

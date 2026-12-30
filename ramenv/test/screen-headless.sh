@@ -102,6 +102,20 @@ done
 
 # the QEMU run's programs
 gcc -static -O2 -Wall -Wextra -Werror $INC -o /out/epd-sink /src/test/epd-sink.c
+
+# a panel daemon that starts later than the client still gets the page, without any input
+sed "s|^waveform=.*|waveform=$W/wf|" $W/epd.conf > $W/late.conf
+grep -q '^waveform=' $W/late.conf || echo "waveform=$W/wf" >> $W/late.conf
+python3 -c 'import struct,sys; sys.stdout.buffer.write(struct.pack("<II", 0, 256) + bytes(248))' > $W/wf
+printf 'await no-core\nsleep 6000\nshot late\nquit\n' > $W/late.events
+mkdir -p $W/shots/late; rm -f /run/epd-last.pgm
+( sleep 3; exec /out/epd-sink -c $W/late.conf -s $W/late.sock ) > $W/late.sink.log 2>&1 &
+sink=$!
+timeout 60 $W/b/glassine-rscreen --core $W/absent.sock --epd $W/late.sock --conf $W/epd.conf --idle 600 \
+	--shot $W/shots/late --events $W/late.events > $W/late.client.log 2>&1 || :
+kill $sink 2>/dev/null || :
+if cmp -s /run/epd-last.pgm $W/shots/late/late.pgm; then ok "late: a panel daemon started 3 s after the client shows its page"
+else bad "late: the page never reached the panel daemon ($(tail -n 1 $W/late.client.log))"; fi
 gcc -static -O2 -Wall -Wextra -Werror $INC -o /out/screen-drive /src/test/screen-drive.c
 ok "epd-sink and screen-drive built (static)"
 echo "screen-headless: $fails failed"

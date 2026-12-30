@@ -406,12 +406,33 @@ static atomic_int g_requests;
 
 static void phase(int p) { atomic_store(&g_phase_since, now_s()); atomic_store(&g_phase, p); }
 
+/* Some USB controllers (i.MX6SL's ChipIdea) refuse a request above 16 KiB with EMSGSIZE,
+ * before anything moved: from then on, every transfer is cut to that. */
+#define SMALL_CHUNK 16384u
+static atomic_int g_small_chunks;
+static ssize_t (*g_read)(int, void *, size_t) = read;		/* the unit test replaces them */
+static ssize_t (*g_write)(int, const void *, size_t) = write;
+
+static size_t chunk(size_t n, size_t most)
+{
+	if (atomic_load(&g_small_chunks)) most = SMALL_CHUNK;
+	return n < most ? n : most;
+}
+
+static int too_big(size_t k)
+{
+	if (errno != EMSGSIZE || k <= SMALL_CHUNK) return 0;
+	atomic_store(&g_small_chunks, 1);
+	return 1;
+}
+
 static int read_full(int fd, uint8_t *b, size_t n)
 {
 	size_t got = 0;
 	while (got < n) {
-		ssize_t r = read(fd, b + got, n - got);
-		if (r < 0 && errno == EINTR) continue;
+		size_t k = chunk(n - got, RECV_CHUNK);
+		ssize_t r = g_read(fd, b + got, k);
+		if (r < 0 && (errno == EINTR || too_big(k))) continue;
 		if (r <= 0) return r == 0 ? 0 : -1;
 		got += (size_t)r;
 	}
@@ -421,9 +442,9 @@ static int read_full(int fd, uint8_t *b, size_t n)
 static int write_full(int fd, const uint8_t *b, size_t n)
 {
 	while (n) {
-		size_t k = n < SEND_CHUNK ? n : SEND_CHUNK;
-		ssize_t w = write(fd, b, k);
-		if (w < 0 && errno == EINTR) continue;
+		size_t k = chunk(n, SEND_CHUNK);
+		ssize_t w = g_write(fd, b, k);
+		if (w < 0 && (errno == EINTR || too_big(k))) continue;
 		if (w <= 0) return -1;
 		b += w;
 		n -= (size_t)w;
@@ -701,6 +722,7 @@ static const char *g_other_reason;
 
 /* the reboot itself; the unit test replaces it */
 static void (*g_reboot)(int target);
+static atomic_int g_wd_stop;	/* a restart, or a tool that can't be stopped: no more petting */
 
 static void do_reboot(int target)
 {
@@ -935,7 +957,6 @@ static char g_record[64];                /* --record-part: the loader record's p
 /* the partitions the open window is for: the deploy partitions, or the record's */
 static char g_wpart[MAX_DEPLOY_PARTS][64];
 static int g_nwparts;
-static atomic_int g_wd_stop;             /* a tool that can't be stopped: no more petting */
 static __thread int t_local;             /* this thread serves the local socket */
 /* after a window that didn't close cleanly: no ARM, no DEPLOY until a restart */
 static int g_window_broken;
@@ -1613,6 +1634,8 @@ static int handle(int in, int out, const uint8_t b[REQ_SIZE])
 #ifdef GLASSINE_RECOVERY
 		start_count_clear();
 #endif
+		/* a restart that hangs in the kernel ends in the watchdog's reset */
+		atomic_store(&g_wd_stop, 1);
 		g_reboot((int)r.index);
 		return 0;
 	default:
@@ -1687,8 +1710,8 @@ static void *watchdog_thread(void *arg)
 			if (!stopped) say("a disk operation has run %ld s: no more petting, the watchdog resets the device", since);
 			stopped = 1;
 		}
-#ifdef GLASSINE_RECOVERY
 		if (atomic_load(&g_wd_stop)) stopped = 1;
+#ifdef GLASSINE_RECOVERY
 		if (stopped) continue;
 		/* Not while a request runs (its lock held): the idle reboot doesn't cut into
 		 * one. But a request that waits for its client (a payload that stops coming,

@@ -23,6 +23,7 @@
  *                          took input
  *                          (LABEL with _ for a space, in both)
  *   short | long           the power key, 0.1 s or 1.5 s
+ *   home                   the Home key, 0.1 s
  *   focus LABEL            short presses until the focused button's label starts with LABEL
  *   page PAGE              the page is PAGE now (no wait)
  *   sh COMMAND...          COMMAND through sh -c; exit 0 = ok
@@ -90,6 +91,7 @@ static int mkdev(const char *name, int touch)
 	} else {
 		ioctl(fd, UI_SET_EVBIT, EV_KEY);
 		ioctl(fd, UI_SET_KEYBIT, KEY_POWER);
+		ioctl(fd, UI_SET_KEYBIT, KEY_HOMEPAGE);
 	}
 	struct uinput_setup s = { .id = { .bustype = BUS_VIRTUAL, .vendor = 0x1d6b, .product = touch ? 1 : 2 } };
 	snprintf(s.name, sizeof s.name, "%s", name);
@@ -150,14 +152,15 @@ static void up(void)
 	emit(tfd, EV_SYN, SYN_REPORT, 0);
 }
 
-static void key(int ms)
+static void press(int code, int ms)
 {
-	emit(kfd, EV_KEY, KEY_POWER, 1);
+	emit(kfd, EV_KEY, code, 1);
 	emit(kfd, EV_SYN, SYN_REPORT, 0);
 	usleep((useconds_t)ms * 1000);
-	emit(kfd, EV_KEY, KEY_POWER, 0);
+	emit(kfd, EV_KEY, code, 0);
 	emit(kfd, EV_SYN, SYN_REPORT, 0);
 }
+static void key(int ms) { press(KEY_POWER, ms); }
 
 static int find(const char *label)
 {
@@ -298,6 +301,8 @@ int main(int argc, char **argv)
 		} else if (!strcmp(l, "short")) {
 			key(100);
 			usleep(500000);
+		} else if (!strcmp(l, "home")) {
+			press(KEY_HOMEPAGE, 100);
 		} else if (!strcmp(l, "long")) {
 			key(1500);
 		} else if (!strncmp(l, "focus ", 6)) {

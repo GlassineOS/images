@@ -341,6 +341,7 @@ The console is `menu`, a busybox `sh` script that sends each request through
 So the menu offers exactly the core's operations: STATUS, DEPLOY with the confirmation
 the core names, DIAG and REBOOT (FR-004). It asks nothing of the core before the first key,
 so a terminal nobody uses doesn't hold the recovery back from its idle restart.
+Its `k` prints this start's kernel log, for when the diagnostics can't be read over USB.
 
 The local socket serves versions 1–3 with one exception: ARM, WRITE and DISARM are refused
 there with status 2. Their bytes are read and dropped. Writes to disks are USB's only
@@ -380,7 +381,12 @@ Input:
 
 - touch: a tap chooses the button it began and ended on;
 - the power key alone: a short press moves to the next button, a hold of 0.8 s chooses
-  it (the focused button has a second ring).
+  it (the focused button has a second ring);
+- the Home key, on a device that has one: a press chooses the focused button (every
+  confirmation starts on Cancel).
+
+When the panel program isn't up yet, or ended, the page is sent again as soon as it
+answers.
 
 The e-ink rules: black on white, IBM Plex (the GlassineOS shell's type, rasterized at build
 time by `font-gen` into the program, 16 grey levels: 64 px titles, 40 px text, 32 px
@@ -539,6 +545,8 @@ back to 0 first (boot's spec 010, FR-014), or it would come back here every time
   request that never ended. The restart comes in every case, also when the write fails.
 - `uncount` may take 20 s. On the idle restart nothing pets the watchdog meanwhile, so one
   that hangs ends in the watchdog's reset.
+- A requested restart (USB, menu or screen) stops the petting as well: one that hangs in the
+  kernel ends in the watchdog's reset.
 
 ## Idle, watchdog, limits
 
