@@ -13,6 +13,7 @@
 # scripts/test-channel-publish.sh (the channel: format, serial, delta chain, retention, signature, the
 # build job's seed, with a stand-in gh and a throwaway minisign key) and
 # scripts/test-flatpak-update.sh (the hourly Flatpak job's policy, with stand-in flatpak).
+# scripts/test-kernel-side-ready.sh (the wait for kernel.yml, with stand-in gh and build).
 name: host-tests
 on:
   pull_request:
@@ -41,6 +42,8 @@ on:
       - scripts/kernel-lock.sh
       - scripts/kernel-release-check
       - scripts/test-kernel-lock.sh
+      - scripts/kernel-side-ready
+      - scripts/test-kernel-side-ready.sh
       - scripts/keep-updates.sh
       - scripts/test-keep-updates.sh
       - scripts/quiet-console.sh
@@ -83,6 +86,8 @@ on:
       - scripts/kernel-lock.sh
       - scripts/kernel-release-check
       - scripts/test-kernel-lock.sh
+      - scripts/kernel-side-ready
+      - scripts/test-kernel-side-ready.sh
       - scripts/keep-updates.sh
       - scripts/test-keep-updates.sh
       - scripts/quiet-console.sh
@@ -144,6 +149,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: sh scripts/test-kernel-lock.sh
+  kernel-side-ready:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh scripts/test-kernel-side-ready.sh
   keep-updates:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
