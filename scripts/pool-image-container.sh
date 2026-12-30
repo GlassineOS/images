@@ -22,6 +22,8 @@
 #   MSTREAM   the modules stream, under /a  MARGIN   bytes left free beyond what is allocated
 #   BOOTFILES the base's boot/ files, paths under /a (boot/dtb/<device>@<id>.dtb, boot/initramfs/
 #             <commit12>@<id>.cpio.gz, each with its .manifest), checked by pool-image
+#   LOADERPART  with a value: the bytes of the raw boot partition's first contents, made
+#             from the base's loader by /s/loader-partition.sh with /board.conf (mounted, ro)
 #   IMG       the largest pool tried (the first try is the streams' size + 256 MiB)
 #   TMPFS     tmpfs size                    HOST_UID, HOST_GID  owner of the outputs
 #   SOURCE_DATE_EPOCH  every time stamp the build makes (pool-image: midnight UTC of the
@@ -119,6 +121,12 @@ say "state/format: $(cat $P/state/format | tr '\n' ' ')"
 [ ! -f $P/state/kernel ] || say "state/kernel: $(cat $P/state/kernel | tr '\n' ' ')"
 man $P/bases/"$BASE" $W/base.man; man $P/modules/"$RELEASE" $W/modules.man
 tock "scratch: init + receive"
+if [ -n "${LOADERPART:-}" ]; then
+	tick
+	sh /s/loader-partition.sh /b /board.conf "$P/bases/$BASE/usr/share/glassine/loader" "$LOADERPART" /o/loader-partition.img ||
+		die "the loader partition's contents were not made"
+	tock "loader partition"
+fi
 
 # --- 2. the plain directory: the same trees, owner and mode as they are, the times of the
 # streams' files; what boot's init and this script made gets the source date

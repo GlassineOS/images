@@ -227,7 +227,8 @@ releases/<build-id>/
 ├── ram-environment/<id>.img         with --ramenv: the RAM environment, for recovery
 ├── boot-loader/<name>               the boot loader the target pins, for its partition
 ├── partition-layout/<name>          the partition layout the target pins
-└── recovery/<id>.img                with --recovery: the recovery, for recovery
+├── loader-partition/glassine-boot.img  a raw boot partition's first contents
+└── recovery/<id>.img                with --recovery: the recovery, for its partition
 ```
 
 A target may fix the size of its system partition (`SYSTEM_PART_SIZE` in
@@ -392,7 +393,17 @@ the folder), `sha256`, `size`, `kind` and `min_partition_bytes`:
 | `ram-environment` | `raw-image` | its size |
 | `boot-loader` | `raw-image` | the pin's `BOOT_LOADER_PART_SIZE`; a larger file is refused |
 | `partition-layout` | `gpt-recipe` | its size |
+| `loader-partition` | `raw-image` | its size, the partition's: `LOADER_PART_SIZE` in the target's `release.conf` |
 | `recovery` | `raw-image` | its size |
+
+A target whose `board.conf` says `BOOT_FORM=raw` (the Note Air: its parent boot loader starts
+the GlassineOS loader from the raw partition `glassine-boot`, GlassineOS/boot
+`docs/boot-partition.md`) has the role `loader-partition`: what that partition holds before
+the first start. `scripts/loader-partition.sh` makes it from the base's own
+`/usr/share/glassine/loader` with boot's `glassine-boot-raw`: the region table, the default
+splash, the loader, and a loader record with both slots alike, no start counted and the
+board's loader keys. It is byte-reproducible. A later loader comes with the base's loader
+update; nothing writes this image to an installed system.
 
 Readers ignore the other keys: `target`, `build`, `trial` and `trial_reasons` (the
 build's, plus `boot:<commit12>`), `missing` (the roles this folder doesn't supply:
@@ -402,9 +413,9 @@ build's, plus `boot:<commit12>`), `missing` (the roles this folder doesn't suppl
 `recovery`, `url`), and the base's `keep_updates`.
 
 `scripts/test-pool-image.sh` tests it on fixtures: the folder and release.json with all
-six roles (the boot loader from `--boot-loader`, the layout fetched from a `file://`
+seven roles (the boot loader from `--boot-loader`, the layout fetched from a `file://`
 pin), wrong pinned bytes and an unpinned target's `--boot-loader` refused, the missing
-roles of a target without pins, the base's `keep_updates` (none: 1; a base that keeps 16:
+roles of a target without pins, the loader partition read back with boot's own tool, the base's `keep_updates` (none: 1; a base that keeps 16:
 its least partition 16 × 64 MiB × 1.25 above its own size), the image read-only (the base read-only with its received UUID, the modules, the marker,
 `boot/` with exactly the boot image's device tree and initramfs, a PC's initramfs), an
 initramfs or device tree whose manifest doesn't match refused,

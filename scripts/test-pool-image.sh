@@ -79,6 +79,9 @@ cp -r "$R" "$O/repo-nopins"
 printf 'BOOT_LOADER_URL=file://%s\nBOOT_LOADER_SHA256=%s\nBOOT_LOADER_PART_SIZE=1048576\nLAYOUT_URL=file://%s\nLAYOUT_SHA256=%s\n' \
 	"$PIN/abl.elf" "$(sha256sum < "$PIN/abl.elf" | cut -c1-64)" "$PIN/layout.json" "$(sha256sum < "$PIN/layout.json" | cut -c1-64)" \
 	> "$R/targets/fixture/release.conf"
+# a raw boot partition: its first contents are made from the base's loader
+printf 'BOOT_FORM=raw\nLOADER_DISPLAY=epd-fw\nLOADER_TOUCH=on\nLOADER_OTHER=android\n' >> "$R/targets/fixture/board.conf"
+printf 'LOADER_PART_SIZE=16777216\n' >> "$R/targets/fixture/release.conf"
 
 # --- boot: the commit this repository pins (BOOT_COMMIT), or a checkout given
 if [ -n "${POOL_TEST_BOOT:-}" ]; then
@@ -98,11 +101,13 @@ docker run --rm -v "$O":/o -e HOST="$(id -u):$(id -g)" alpine:3.24 sh -euc '
 mkdir -p /r/etc /r/usr/lib /r/lib/apk/db && cd /r
 printf "P:busybox\nV:1.0-r0\n\n" > lib/apk/db/installed
 echo one > etc/config; head -c 2000000 /dev/urandom > usr/lib/blob
+mkdir -p usr/share/glassine/loader; head -c 300001 /dev/urandom > usr/share/glassine/loader/loader.efi
+cp usr/share/glassine/loader/loader.efi /o/loader.efi
 tar --numeric-owner -cf /o/a.tar $(ls -A)
 echo two > etc/config; mkdir -p etc/glassine
 printf "# the device keeps 16\nKEEP_UPDATES=1\nKEEP_UPDATES=\"16\" # the last one counts\n" > etc/glassine/deploy.conf
 tar --numeric-owner -cf /o/b.tar $(ls -A)
-chown "$HOST" /o/a.tar /o/b.tar'
+chown "$HOST" /o/a.tar /o/b.tar /o/loader.efi'
 A=$O/art
 M() { "$P/scripts/materialize" --repo "$R" "$@" > "$O/m.log" 2>&1 || { cat "$O/m.log"; exit 1; }; }
 M --time 2026-01-01T10:00:00Z --no-parent "$O/a.tar" "$K" fixture "$A"
@@ -143,7 +148,7 @@ for role, e in r['artifacts'].items():
     assert len(b) == e['size'], (role, len(b), e['size'])
     assert hashlib.sha256(b).hexdigest() == e['sha256'], role
     assert isinstance(e['min_partition_bytes'], int) and e['min_partition_bytes'] >= e['size'], role
-assert sorted(r['artifacts']) == ['base', 'boot-loader', 'kernel', 'partition-layout', 'ram-environment', 'recovery'], sorted(r['artifacts'])
+assert sorted(r['artifacts']) == ['base', 'boot-loader', 'kernel', 'loader-partition', 'partition-layout', 'ram-environment', 'recovery'], sorted(r['artifacts'])
 b = r['artifacts']['base']
 assert b['kind'] == 'btrfs-pool-image' and b['file'] == f'base/{ida}.pool.img' and b['base'] == ida, b
 assert b['received_uuid'] == ruuid, b
@@ -160,6 +165,8 @@ assert l['url'] == f'file://{pin}/abl.elf' and open(os.path.join(d, l['file']), 
 y = r['artifacts']['partition-layout']
 assert y['kind'] == 'gpt-recipe' and y['file'] == 'partition-layout/layout.json' and y['min_partition_bytes'] == y['size'], y
 assert json.load(open(os.path.join(d, y['file']))) == {'sector': 512, 'entries': 64}, y
+g = r['artifacts']['loader-partition']
+assert g['kind'] == 'raw-image' and g['file'] == 'loader-partition/glassine-boot.img' and g['size'] == g['min_partition_bytes'] == 16777216, g
 c = r['artifacts']['recovery']
 assert c['kind'] == 'raw-image' and c['file'] == f'recovery/{cid}.img' and c['recovery'] == cid and c['min_partition_bytes'] == c['size'], c
 assert r['missing'] == [], r['missing']
@@ -168,16 +175,30 @@ assert r['trial'] is True and any(w.startswith('boot:') for w in r['trial_reason
 print('base size', b['size'], 'min', b['min_partition_bytes'])
 EOF
 sed 's/^/    /' "$O/json.log"
-check "release.json: format 1, entries by the installer's rules, kinds, min_partition_bytes, all six roles, trial boot:" "[ $jrc = 0 ]"
+check "release.json: format 1, entries by the installer's rules, kinds, min_partition_bytes, all seven roles, trial boot:" "[ $jrc = 0 ]"
 "$P/scripts/pool-image" --repo "$O/repo-nopins" --build 20260101-100000 --boot "$BOOT" --out "$O/rel-nopins" "$A" fixture > "$O/o" 2>&1 && rc=0 || rc=$?
 check "a target without pins, no --ramenv, no --recovery: those roles missing" "[ $rc = 0 ] && python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r[\"missing\"] == [\"ram-environment\", \"boot-loader\", \"partition-layout\", \"recovery\"], r[\"missing\"]; assert sorted(r[\"artifacts\"]) == [\"base\", \"kernel\"]' '$O/rel-nopins/release.json'"
+# the loader partition as boot's own tool reads it: the table, the base's loader, the record
+docker run --rm -v "$O":/o:ro -v "$BOOT":/b:ro alpine:3.24 sh -euc '
+raw() { GLASSINE_BI_LIB=/b/lib GLASSINE_BI_TMP=/tmp sh /b/sbin/glassine-boot-raw "$@"; }
+G=/o/rel/loader-partition/glassine-boot.img
+raw table $G | head -n 1; raw read $G loader | cmp -s - /o/loader.efi && echo loader=same
+raw read $G record
+off=$(raw table $G | sed -n "s/^region record \([0-9]*\) .*/\1/p")
+tail -c +$((off + 1)) $G | head -c 16384 > /tmp/a; tail -c +$((off + 16385)) $G | head -c 16384 > /tmp/b
+cmp -s /tmp/a /tmp/b && echo slots=alike' > "$O/lp.log" 2>&1 || true
+check "the loader partition: a whole region table, the base's loader, a record with both slots alike, no start counted, no set, the board's keys" "[ \$(grep -cxE 'copy=primary|loader=same|slots=alike|unmarked=0|default=|request=|display=epd-fw|touch=on|other=android|deploys=0' '$O/lp.log') = 10 ]"
+printf 'PART_SIZE=67108864\nBOOT_FORM=raw\n' > "$O/repo-nopins/targets/fixture/board.conf.raw"
+cp -r "$O/repo-nopins" "$O/repo-nosize"; mv "$O/repo-nosize/targets/fixture/board.conf.raw" "$O/repo-nosize/targets/fixture/board.conf"; rm "$O/repo-nopins/targets/fixture/board.conf.raw"
+"$P/scripts/pool-image" --repo "$O/repo-nosize" --build 20260101-100000 --boot "$BOOT" --out "$O/rel-x" "$A" fixture > "$O/o" 2>&1 && rc=0 || rc=$?
+check "a raw boot partition without its size: exit 1, named" "[ $rc = 1 ] && grep -q 'no LOADER_PART_SIZE' '$O/o' && [ ! -e '$O/rel-x' ]"
 PI --build 20260101-100000 --boot "$BOOT" --out "$O/rel" "$A" fixture > "$O/o" 2>&1 && rc=0 || rc=$?
 check "an existing --out: exit 1" "[ $rc = 1 ] && grep -q exists '$O/o'"
 
 # --- reproducible: the same build again (a new container, a new scratch file system, other
 # change times on every copied file) gives the same pool image, bit for bit
 PI --build 20260101-100000 --boot "$BOOT" --out "$O/rel-again" "$A" fixture > "$O/o" 2>&1 && rc=0 || rc=$?
-check "the same build again: the pool image has the same bytes (reproducible)" "[ $rc = 0 ] && cmp -s '$O/rel/base/$IDA.pool.img' '$O/rel-again/base/$IDA.pool.img' && [ \"\$(sha256sum < '$O/rel-again/base/$IDA.pool.img')\" = \"\$(sha256sum < '$O/rel/base/$IDA.pool.img')\" ]"
+check "the same build again: the pool image and the loader partition have the same bytes (reproducible)" "[ $rc = 0 ] && cmp -s '$O/rel/base/$IDA.pool.img' '$O/rel-again/base/$IDA.pool.img' && cmp -s '$O/rel/loader-partition/glassine-boot.img' '$O/rel-again/loader-partition/glassine-boot.img' && [ \"\$(sha256sum < '$O/rel-again/base/$IDA.pool.img')\" = \"\$(sha256sum < '$O/rel/base/$IDA.pool.img')\" ]"
 rm -rf "$O/rel-again"
 
 # --- keep_updates (boot spec 007, installer spec 002 FR-019a): B's deploy.conf keeps 16
