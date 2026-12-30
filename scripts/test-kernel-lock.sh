@@ -130,6 +130,18 @@ python3 -I "$P/scripts/tree-manifest.py" "$O/k1/modules/$REL" | sed 's/^\([^ ]* 
 $RC "$O/k1t" --artifacts "$O/art3" --no-registry > "$O/rc6.out" 2>&1 && rc=0 || rc=$?
 check "release check: provides and features filled in since publication: the same tree" '[ $rc = 0 ]'
 check "release check: --tree names the tree before the table" '[ "$($RC --tree "$O/k1t" | cut -d" " -f3)" = "$($RC --tree "$O/k1" | cut -d" " -f2)" ]'
+# a table that grew since: the published manifest's own provides and features differ
+mkk "$O/k1u" one; printf 'format=1\nrelease=%s\nprovides=btrfs overlayfs erofs\nfeatures=2\n' "$REL" > "$O/k1u/modules/$REL/kernel.manifest"
+mkdir -p "$O/art4/modules"; cp -a "$O/k1t/modules/$REL" "$O/art4/modules/$REL"
+python3 -I "$P/scripts/tree-manifest.py" "$O/k1t/modules/$REL" | sed 's/^\([^ ]* [^ ]*\) [0-9]*:[0-9]* /\1 0:0 /' > "$O/art4/modules/$REL.manifest"
+$RC "$O/k1u" --artifacts "$O/art4" --no-registry > "$O/rc7.out" 2>&1 && rc=0 || rc=$?
+check "release check: the feature table grew since publication: the same tree" '[ $rc = 0 ]'
+mkk "$O/k2t" two; cp "$O/k1u/modules/$REL/kernel.manifest" "$O/k2t/modules/$REL/kernel.manifest"
+$RC "$O/k2t" --artifacts "$O/art4" --no-registry > "$O/rc8.out" 2>&1 && rc=0 || rc=$?
+check "release check: the table grew and the firmware changed: fails" '[ $rc = 1 ]'
+echo changed >> "$O/art4/modules/$REL/kernel.manifest"
+$RC "$O/k1u" --artifacts "$O/art4" --no-registry > "$O/rc9.out" 2>&1 && rc=0 || rc=$?
+check "release check: the tree beside the manifest isn't its own: fails" '[ $rc = 1 ]'
 mkk "$O/k2" two
 $RC "$O/k2" --artifacts "$A" --no-registry > "$O/rc2.out" 2>&1 && rc=0 || rc=$?
 check "release check: only the firmware changed: fails, naming the release" '[ $rc = 1 ] && grep -q "release $REL: .* holds another tree" "$O/rc2.out" && grep -q "kernel-lock.sh" "$O/rc2.out"'
@@ -153,7 +165,7 @@ down) echo "connection refused" >&2; exit 1 ;;
 none) echo "manifest unknown" >&2; exit 1 ;;
 esac
 [ "\$*" = "buildx imagetools inspect --raw fake.example/glassineos/images-kernel:release-$REL" ] || { echo "unexpected: \$*" >&2; exit 1; }
-printf '{"schemaVersion":2,"layers":[],"annotations":{"org.glassine.export":"kernel-export","org.glassine.key":"k","org.glassine.release":"$REL","org.glassine.release.tree":"$TID1"}}'
+printf '{"schemaVersion":2,"layers":[],"annotations":{"org.glassine.export":"kernel-export","org.glassine.key":"k","org.glassine.release":"$REL","org.glassine.release.tree":"$TID1"%s}}' "\$FAKE_BARE"
 EOF
 chmod +x "$O/bin/docker"
 export GLASSINE_REGISTRY=fake.example/glassineos
@@ -161,6 +173,15 @@ PATH="$O/bin:$PATH" FAKE_MODE=have $RC "$O/k1" > "$O/rr1.out" 2>&1 && rc=0 || rc
 check "release check, registry: the published tree passes"          '[ $rc = 0 ] && grep -q "the same as fake.example/glassineos/images-kernel@sha256:" "$O/rr1.out"'
 PATH="$O/bin:$PATH" FAKE_MODE=have $RC "$O/k2" > "$O/rr2.out" 2>&1 && rc=0 || rc=$?
 check "release check, registry: another tree under the release fails" '[ $rc = 1 ] && grep -q "published in the registry .* with tree $TID1" "$O/rr2.out"'
+# the release was published with the table's first names (its tree id matches nothing here)
+TIDT=$($RC --tree "$O/k1t" | cut -d" " -f2); BARE=$($RC --tree "$O/k1t" | cut -d" " -f3)
+sed "s/$TID1/$TIDT/" "$O/bin/docker" > "$O/bin/docker.t"; mkdir -p "$O/bint"; mv "$O/bin/docker.t" "$O/bint/docker"; chmod +x "$O/bint/docker"
+PATH="$O/bint:$PATH" FAKE_MODE=have $RC "$O/k1u" > "$O/rr5.out" 2>&1 && rc=0 || rc=$?
+check "release check, registry: the table grew, no bare tree published: fails" '[ $rc = 1 ]'
+PATH="$O/bint:$PATH" FAKE_MODE=have FAKE_BARE=",\"org.glassine.release.tree-bare\":\"$BARE\"" $RC "$O/k1u" > "$O/rr6.out" 2>&1 && rc=0 || rc=$?
+check "release check, registry: the table grew, the bare tree is the same: passes" '[ $rc = 0 ]'
+PATH="$O/bint:$PATH" FAKE_MODE=have FAKE_BARE=",\"org.glassine.release.tree-bare\":\"$BARE\"" $RC "$O/k2t" > "$O/rr7.out" 2>&1 && rc=0 || rc=$?
+check "release check, registry: the table grew and the firmware changed: fails" '[ $rc = 1 ]'
 PATH="$O/bin:$PATH" FAKE_MODE=none $RC "$O/k2" > "$O/rr3.out" 2>&1 && rc=0 || rc=$?
 check "release check, registry: not published passes"               '[ $rc = 0 ]'
 PATH="$O/bin:$PATH" FAKE_MODE=down $RC "$O/k2" > "$O/rr4.out" 2>&1 && rc=0 || rc=$?

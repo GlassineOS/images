@@ -332,7 +332,8 @@ def checkout_changes():
 
 
 def release_tag(kdir):
-    """A kernel export's release annotations and tags: ({'release', 'release.tree'},
+    """A kernel export's release annotations and tags: ({'release', 'release.tree',
+    'release.tree-bare'},
     ('release-<release>',) unless that tag is published already). Raises RuntimeError
     when the registry holds another tree under the release, or can't tell. An export
     without modules/<release>/kernel.manifest (a test's stand-in) gets neither."""
@@ -344,18 +345,20 @@ def release_tag(kdir):
                        capture_output=True, text=True)
     if p.returncode != 0:
         raise RuntimeError(p.stderr.strip())
-    rel, tid, old = p.stdout.split()
+    rel, tid, bid = p.stdout.split()
     if reg.release_ref(rel) is None:
         raise RuntimeError(f'release {rel!r} can\'t be a registry tag')
+    ann = {'release': rel, 'release.tree': tid, 'release.tree-bare': bid}
     have = reg.lookup_release(rel)
     if have['state'] == 'error':
         raise RuntimeError(f'can\'t tell whether release {rel} is published: {have["why"]}')
     if have['state'] == 'published':
-        if have['tree'] not in (tid, old):   # old: this tree before the feature table (kernel-release-check, predating)
+        # bid: this tree without what the feature table gives it (kernel-release-check, bare)
+        if have['tree'] not in (tid, bid) and have['bare'] != bid:
             raise RuntimeError(f'release {rel} is published ({have["ref"]}) with tree {have["tree"]}, '
                                f'this export has {tid}: a tree never changes under one release')
-        return {'release': rel, 'release.tree': tid}, ()
-    return {'release': rel, 'release.tree': tid}, (reg.RELEASE_TAG + rel,)
+        return ann, ()
+    return ann, (reg.RELEASE_TAG + rel,)
 
 
 def cmd_publish(argv):
