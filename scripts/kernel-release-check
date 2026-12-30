@@ -4,7 +4,7 @@
 release that is already published has another tree than this build's.
 
     scripts/kernel-release-check KERNEL_DIR [--artifacts DIR] [--no-registry]
-    scripts/kernel-release-check --tree KERNEL_DIR      # print release and tree id only
+    scripts/kernel-release-check --tree KERNEL_DIR      # print release, tree id and bare tree id
 
 KERNEL_DIR holds a kernel export: modules/<release>/ with its kernel.manifest. Its tree
 id is the sha256 of the content manifest of modules/<release>/ (scripts/tree-manifest.py)
@@ -13,7 +13,9 @@ exported it and through an image.
 
 Published means:
 - the registry: <prefix>/images-kernel:release-<release> (docs/registry.md, "Releases"),
-  whose release.tree annotation is the tree id. No answer from the registry fails (it
+  whose release.tree annotation is the tree id, and release.tree-bare the tree id with
+  kernel.manifest's provides= and features= empty (the feature table grows under an
+  unchanged kernel, so either one the same is the same tree). No answer from the registry fails (it
   can't tell); --no-registry skips it.
 - with --artifacts DIR: DIR/modules/<release>.manifest (the content manifest of the
   modules subvolume a build made there, which every release folder made from DIR
@@ -50,13 +52,12 @@ def normalize(text):
     return ''.join(out)
 
 
-def predating(man, rdir):
-    """The normalized manifest as it was before kernel.manifest carried the feature table
-    (GlassineOS/boot's conf/kernel-features): its provides= and features= empty. A release
-    published back then has that tree, and the table (provides and features are derived
-    from the kernel's config and the table, and the table only grows) is not the kernel's
-    files, so a tree that differs from the published one only in those two lines is the
-    published tree."""
+def bare(man, rdir):
+    """The normalized manifest with kernel.manifest's provides= and features= empty. Both are
+    derived from the kernel's config and the feature table (GlassineOS/boot's
+    conf/kernel-features), and the table grows: they aren't the kernel's files, so two
+    trees that differ only in those two lines are the same tree. It is also the tree of a
+    release published before the table."""
     with open(os.path.join(rdir, 'kernel.manifest'), 'rb') as f:
         data = f.read()
     old = b''.join(b'%s=\n' % l.split(b'=', 1)[0] if l.split(b'=', 1)[0] in (b'provides', b'features') else l + b'\n'
@@ -71,7 +72,7 @@ def predating(man, rdir):
 
 
 def tree(kdir):
-    """(release, normalized manifest, tree id) of KERNEL_DIR's one release."""
+    """(release, normalized manifest, tree id, bare tree id) of KERNEL_DIR's one release."""
     mdir = os.path.join(kdir, 'modules')
     rels = sorted(os.listdir(mdir)) if os.path.isdir(mdir) else []
     if len(rels) != 1:
@@ -85,7 +86,19 @@ def tree(kdir):
         fail(f'tree-manifest.py failed: {p.stderr.strip()}')
     man = normalize(p.stdout)
     return rel, man, hashlib.sha256(man.encode()).hexdigest(), \
-        hashlib.sha256(predating(man, os.path.join(mdir, rel)).encode()).hexdigest()
+        hashlib.sha256(bare(man, os.path.join(mdir, rel)).encode()).hexdigest()
+
+
+def bare_there(have, rdir):
+    """bare() of a manifest an artifacts folder holds, from the tree beside it; None when
+    that tree's kernel.manifest is missing or isn't the one the manifest names."""
+    try:
+        with open(os.path.join(rdir, 'kernel.manifest'), 'rb') as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+    named = [l.split(' ') for l in have.splitlines() if l.startswith('kernel.manifest - ')]
+    return bare(have, rdir) if len(named) == 1 and named[0][5] == sha else None
 
 
 def newest_releases(adir):
@@ -113,8 +126,8 @@ def newest_releases(adir):
 
 def main(argv):
     if len(argv) == 2 and argv[0] == '--tree':
-        rel, _, tid, old = tree(argv[1])
-        print(f'{rel} {tid} {old}')
+        rel, _, tid, bid = tree(argv[1])
+        print(f'{rel} {tid} {bid}')
         return 0
     adir, registry, pos = None, True, []
     i = 0
@@ -132,8 +145,8 @@ def main(argv):
     if len(pos) != 1:
         print(__doc__, file=sys.stderr)
         return 2
-    rel, man, tid, oldid = tree(pos[0])
-    why = (f'a tree never changes under one release (the provides= and features= of kernel.manifest, from the feature table, aside, see predating()): a change of the kernel\'s files (its '
+    rel, man, tid, bid = tree(pos[0])
+    why = (f'a tree never changes under one release (the provides= and features= of kernel.manifest, from the feature table, aside, see bare()): a change of the kernel\'s files (its '
            f'firmware or microcode included) needs a new release; for a distribution\'s '
            f'kernel that is a new version of its package, and its firmware and microcode '
            f'move only with it (scripts/kernel-lock.sh)')
@@ -143,7 +156,8 @@ def main(argv):
         if os.path.isfile(ref):
             with open(ref) as f:
                 have = normalize(f.read())
-            if have != man and have != predating(man, os.path.join(pos[0], 'modules', rel)):
+            mine = bare(man, os.path.join(pos[0], 'modules', rel))
+            if have not in (man, mine) and bare_there(have, os.path.join(adir, 'modules', rel)) != mine:
                 diff = [l for l in set(have.splitlines()) ^ set(man.splitlines())]
                 fail(f'release {rel}: {ref} holds another tree (tree {hashlib.sha256(have.encode()).hexdigest()[:16]}, '
                      f'this build {tid[:16]}; {len(diff)} lines differ, e.g. {sorted(diff)[:3]}); {why}')
@@ -159,7 +173,7 @@ def main(argv):
             fail(f'release {rel}: can\'t tell whether the registry has it: {r["why"]} '
                  f'(--no-registry to compare only with an artifacts folder)')
         if r['state'] == 'published':
-            if r['tree'] not in (tid, oldid):
+            if r['tree'] not in (tid, bid) and r['bare'] != bid:
                 fail(f'release {rel}: published in the registry ({r["ref"]}, key {r["key"]}) with tree '
                      f'{r["tree"]}, this build has {tid}; {why}')
             seen.append(r['ref'])
