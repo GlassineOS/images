@@ -301,7 +301,7 @@ jobs:
   # workflow publishes them first).
   noteair-base:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 210
+    timeout-minutes: 300
     permissions:
       contents: read
       actions: read   # whether kernel.yml still runs (scripts/kernel-side-ready)
@@ -335,7 +335,7 @@ jobs:
           PARENT: ${{ steps.parent.outputs.parent }}
           EVENT: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
-          WAIT_MINUTES: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 60 || 0 }}
+          WAIT_MINUTES: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 150 || 0 }}
         run: |
           set -o pipefail
           if [ -n "$PARENT" ]; then set -- --parent "$PARENT"; else set -- --no-parent; fi
