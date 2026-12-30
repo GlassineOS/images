@@ -316,7 +316,7 @@ check "registry publish: its annotations name the inputs' trees" 'python3 -I -c 
 # the tag; another tree under the release is refused (docs/registry.md, "Releases")
 KR=7.1-fake
 rm -rf "$P2/kernel-export"; mkdir -p "$P2/kernel-export/modules/$KR/kernel"
-printf 'format=1\nrelease=%s\n' $KR > "$P2/kernel-export/modules/$KR/kernel.manifest"
+printf 'format=1\nrelease=%s\nprovides=btrfs\nfeatures=1\n' $KR > "$P2/kernel-export/modules/$KR/kernel.manifest"
 echo one > "$P2/kernel-export/modules/$KR/kernel/a.ko"; find "$P2/kernel-export" -exec touch -h -d @0 {} +
 relkey() {	# relkey N: a new kernel key (a committed stage change), set up as built and confirmed
 	echo "# change $1" >> "$C/stages/kernel-sdm660/build.config"
@@ -339,6 +339,10 @@ check "registry publish: a kernel's first key is tagged release-<release>, with 
 relkey 4; K4=$RK
 timeout 300 "$C/scripts/registry" publish "$TARGET" "$P2" > "$O/pubrel2.out" 2>&1 && prc=0 || prc=$?
 check "registry publish: another key, the same tree: published, the tag not moved" '[ $prc = 0 ] && grep -q "kernel-export: published" "$O/pubrel2.out" && [ "$(rel)" = "published $K3 $TREE" ]'
+printf 'format=1\nrelease=%s\nprovides=btrfs erofs\nfeatures=2\n' $KR > "$P2/kernel-export/modules/$KR/kernel.manifest"; touch -h -d @0 "$P2/kernel-export/modules/$KR/kernel.manifest"
+relkey 45
+timeout 300 "$C/scripts/registry" publish "$TARGET" "$P2" > "$O/pubrel45.out" 2>&1 && prc=0 || prc=$?
+check "registry publish: only the feature table grew: published, the tag not moved" '[ $prc = 0 ] && grep -q "kernel-export: published" "$O/pubrel45.out" && [ "$(rel)" = "published $K3 $TREE" ]'
 echo two > "$P2/kernel-export/modules/$KR/kernel/a.ko"; touch -h -d @0 "$P2/kernel-export/modules/$KR/kernel/a.ko"
 relkey 5
 timeout 300 "$C/scripts/registry" publish "$TARGET" "$P2" > "$O/pubrel3.out" 2>&1 && prc=0 || prc=$?

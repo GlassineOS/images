@@ -80,12 +80,17 @@ at a local registry).
 A kernel's tree never changes under one release (GlassineOS/boot's
 `docs/kernel-artifacts.md`), but keys aren't releases: another key (a lock line the tree
 doesn't depend on, a recipe change) can give the same release. So the kernel export
-carries two more annotations and, the first time its release is published, one more tag:
+carries three more annotations and, the first time its release is published, one more tag:
 
 - `org.glassine.release`: the release (`modules/<release>/`);
 - `org.glassine.release.tree`: its tree id, the sha256 of the content manifest of
   `modules/<release>/` (`scripts/tree-manifest.py`) with every owner written `0:0` and no
   hard-link marks (`scripts/kernel-release-check --tree`);
+- `org.glassine.release.tree-bare`: the same id with the `provides=` and `features=` of
+  `kernel.manifest` empty. Both come from the feature table (GlassineOS/boot's
+  `conf/kernel-features`), which grows while the kernel stays as it is. Two exports are the
+  same tree when either id is the same. An export published before this annotation has only
+  the first; it still matches when it was published before the table, too;
 - the tag `release-<release>` on `ghcr.io/glassineos/images-kernel`, pushed with the
   key's tag when no export of that release is published yet. It is never moved: a later
   key with the same release and the same tree is published under its key only.
