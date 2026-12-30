@@ -54,7 +54,7 @@ ARG KERNEL=sdm660
 # The 32-bit ARM kernel of kernel-imx6sl, and its device trees (no tree commit of their
 # own yet)
 # branch: glassine/imx6sl-7.1
-ARG LINUX_IMX6SL=13e4df35bfbf3625cca7f3fc67ba73dc273abdad
+ARG LINUX_IMX6SL=5af880c1d9fb90d668f1f1358e9687195f44c470
 ARG LINUX_FIRMWARE=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20250509
 # the radio rules (32-bit ARM's kernel; a PC's come with its firmware packages)
 ARG WIRELESS_REGDB=https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git/plain
@@ -74,7 +74,7 @@ ARG BOOT=https://github.com/GlassineOS/boot
 ARG BOOT_COMMIT=6d88d60225f086d70d39244ae58fca505585ca65
 # the same for 32-bit ARM, a pin of its own: moving it moves no other device's images
 # branch: main
-ARG BOOT_COMMIT_ARMV7=50b28cd4af27578a9d4e5f59a8b66bf1bc80ea9a
+ARG BOOT_COMMIT_ARMV7=084b9c8dfc0e2e59ef6e6e755a9933f54c9f0788
 # GlassineOS/installer: the device descriptions, for what a device stage derives from its
 # own (the UEFI PC's keep_updates; a device with a package derives in the package). The
 # same commit as scripts/test-pc-release-qemu.installer (the installer the PC release is

@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+# shellcheck disable=SC2034  # read by openrc-run
+description="glassine: no power for the Wi-Fi chip while Wi-Fi is switched off"
+supervisor=supervise-daemon
+command=/usr/libexec/glassine-wifi-chip
+respawn_delay=10
+error_log=/var/log/glassine-wifi-chip.log
+
+depend() {
+	after networkmanager
+	keyword -docker -lxc -podman
+}

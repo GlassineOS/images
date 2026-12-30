@@ -1,0 +1,14 @@
+#!/bin/sh
+# Reads the files of the programs a reader opens first, so that their first start doesn't
+# unpack them from the storage: that is processor time here, not waiting. Once after a start,
+# behind everything else. The memory stays free for others: it is only the file cache.
+sleep "${GLASSINE_PRELOAD_WAIT:-20}"
+{
+	for p in /usr/bin/glassine-settings /usr/bin/foot /usr/lib/koreader/luajit; do
+		[ -e "$p" ] || continue
+		echo "$p"
+		"$(echo /lib/ld-musl-*.so.1)" --list "$p" 2>/dev/null | sed -n 's/.*=> \(\/[^ ]*\) .*/\1/p'
+	done
+	# KOReader: its own libraries and program, not its fonts, dictionaries and translations
+	find /usr/lib/koreader -type f \( -name '*.so*' -o -name '*.lua' \) 2>/dev/null
+} | sort -u | while read -r f; do cat "$f"; done > /dev/null

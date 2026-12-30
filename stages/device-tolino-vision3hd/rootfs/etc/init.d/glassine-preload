@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+# shellcheck disable=SC2034  # read by openrc-run
+description="glassine: the first start of the common programs is as quick as the next"
+
+depend() {
+	after glassine-session
+	keyword -docker -lxc -podman
+}
+
+# Not a daemon to OpenRC (command_background): it ends when it has read the files, which
+# would count as crashed, and a service that crashed refuses a new kernel
+start() {
+	ebegin "Reading ahead what the common programs need"
+	( exec nice -n 19 ionice -c 3 /usr/libexec/glassine-preload ) </dev/null >/dev/null 2>&1 &
+	eend 0
+}

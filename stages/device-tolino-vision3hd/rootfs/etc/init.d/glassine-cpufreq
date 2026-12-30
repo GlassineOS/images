@@ -1,7 +1,7 @@
 #!/sbin/openrc-run
-# One slow core: go to full speed at 60 % load, not 95, and stay there ten times as long, so
-# a tap or a page is not drawn at the lowest clock. The governor (ondemand) is the kernel's
-# default.
+# One slow core: go to full speed at 60 % load, not 95, look every 8 ms, not 20, and leave
+# full speed as soon as the load is gone. On a touch or a key go there at once, for 300 ms.
+# The governor (ondemand) is the kernel's default.
 # shellcheck disable=SC2034  # read by openrc-run
 description="glassine: the processor speeds up sooner"
 
@@ -13,7 +13,12 @@ depend() {
 start() {
 	d=/sys/devices/system/cpu/cpufreq/ondemand
 	[ -d $d ] || return 0
-	ebegin "glassine-cpufreq: full speed from 60 % load"
-	echo 60 > $d/up_threshold && echo 10 > $d/sampling_down_factor
-	eend $?
+	ebegin "glassine-cpufreq: full speed from 60 % load and on input"
+	echo 60 > $d/up_threshold && echo 1 > $d/sampling_down_factor
+	r=$?
+	# a kernel with fewer ticks refuses it, one without the boost has no such folder
+	{ echo 8000 > $d/sampling_rate; } 2>/dev/null
+	b=/sys/module/cpufreq_input_boost/parameters
+	[ ! -d $b ] || { echo 300 > $b/ms && echo 996000 > $b/freq_khz; } || r=1
+	eend $r
 }

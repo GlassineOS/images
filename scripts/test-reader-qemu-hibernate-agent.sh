@@ -125,8 +125,8 @@ first)
 	echo "$booted" > $Q/first
 	# what this device's configuration and packages have to bring
 	. /etc/glassine/deploy.conf
-	[ "${HIBERNATE_SIZE_MB:-}" != 0 ] && [ "${HIBERNATE_PICTURE:-yes}" = no ]
-	res $? "deploy.conf: hibernation on, no picture"
+	[ "${HIBERNATE_SIZE_MB:-}" != 0 ] && [ "${HIBERNATE_PICTURE:-yes}" = leave ]
+	res $? "deploy.conf: hibernation on, the screen stays"
 	rc-update show default | grep -q glassine-hibernate-setup; res $? "glassine-hibernate-setup is in the default runlevel"
 	for t in debugfs dumpe2fs filefrag mkswap; do
 		command -v $t > /dev/null; res $? "the system has $t"
