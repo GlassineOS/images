@@ -102,6 +102,11 @@ EOT
 		rm -f "$out"
 		ask "Enter: back to the menu " ;;
 	k) dmesg
+		echo "== interrupts, twice, 2 s apart"
+		cat /proc/interrupts; sleep 2; cat /proc/interrupts
+		echo "== the power chip"
+		grep -q ' /sys/kernel/debug ' /proc/mounts || mount -t debugfs -o ro debugfs /sys/kernel/debug 2>/dev/null
+		for f in /sys/kernel/debug/regmap/2-0032/registers; do [ -r "$f" ] && cat "$f"; done
 		ask "Enter: back to the menu " ;;
 	n) ask "Restart now into the normal start? [y/N] "
 		case $REPLY in y|Y|yes) $RC reboot 0; sleep 30 ;; esac ;;

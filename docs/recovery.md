@@ -825,7 +825,10 @@ CI: the `reader` job of `recovery.yml`, which also builds the export.
 
 ### Not run on a device
 
-None of it has. In particular:
+On the Note Air, none of it has. On the Tolino it ran from memory only, started by the
+maker's boot loader and never installed: the pages, touch, the power and Home keys, USB
+transfers up to 8 MiB and the diagnostics worked there. Its start through the GlassineOS
+loader, its counter and its deploy actions haven't run on a device. In particular:
 
 - the recovery's kernel, which QEMU can't run: whether it boots as an EFI stub from the
   loader, and everything it drives (eMMC, USB, watchdog, battery);

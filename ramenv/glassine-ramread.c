@@ -1834,6 +1834,13 @@ static void *ep0_thread(void *arg)
 				if (ev[i].u.setup.bRequestType & USB_DIR_IN) { if (write(ep0, NULL, 0) < 0) {} }
 				else if (read(ep0, NULL, 0) < 0) {}
 				break;
+			case FUNCTIONFS_UNBIND:
+				/* A read waits with the FunctionFS lock held, and the unbind waits
+				 * for that lock right after this event: reading again at once can
+				 * hang it for good, and with it a restart of a kernel that takes
+				 * its USB controller down first. */
+				sleep(2);
+				break;
 			default:
 				break;
 			}
