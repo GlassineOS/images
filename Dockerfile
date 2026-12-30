@@ -54,7 +54,7 @@ ARG KERNEL=sdm660
 # The 32-bit ARM kernel of kernel-imx6sl, and its device trees (no tree commit of their
 # own yet)
 # branch: glassine/imx6sl-7.1
-ARG LINUX_IMX6SL=202798b819a07bdbf5e061dabb8ef2fda413a575
+ARG LINUX_IMX6SL=5af880c1d9fb90d668f1f1358e9687195f44c470
 ARG LINUX_FIRMWARE=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20250509
 # the radio rules (32-bit ARM's kernel; a PC's come with its firmware packages)
 ARG WIRELESS_REGDB=https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git/plain
