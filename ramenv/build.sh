@@ -104,7 +104,7 @@ if [ -n "$BOOT" ]; then
 	strip "$I/bin/glassine-rcall"
 	mkdir -p "$I/lib/glassine-recovery" "$I/sbin" "$I/usr/lib/glassine-boot" "$I/lib" "$I/usr/lib"
 	install -m 644 "$SRC/recovery/common.sh" "$I/lib/glassine-recovery/"
-	for t in status describe deploy diag menu; do install -m 755 "$SRC/recovery/$t" "$I/lib/glassine-recovery/"; done
+	for t in status describe deploy diag menu uncount; do install -m 755 "$SRC/recovery/$t" "$I/lib/glassine-recovery/"; done
 	install -m 755 "$BOOT/sbin/glassine-deploy" "$I/sbin/glassine-deploy"
 	# the libraries it reads at its start: all of them, or it can't run at all
 	libs=$(sed -n 's/^\. "\([^"]*\)".*/\1/p' "$BOOT/sbin/glassine-deploy" | sed 's|.*/||; s|^\$LIB$|glassine-state.sh|')
@@ -113,6 +113,9 @@ if [ -n "$BOOT" ]; then
 		[ -f "$BOOT/lib/$l" ] || die "$BOOT has no lib/$l"
 		install -m 644 "$BOOT/lib/$l" "$I/usr/lib/glassine-boot/$l"
 	done
+	# the loader record's library, for uncount
+	[ -f "$BOOT/lib/glassine-bootpart.sh" ] || die "$BOOT has no lib/glassine-bootpart.sh"
+	install -m 644 "$BOOT/lib/glassine-bootpart.sh" "$I/usr/lib/glassine-boot/"
 	# dynamic binaries (Alpine has no static e2fsprogs or btrfs-progs) and their libraries
 	ld=$(echo /lib/ld-musl-*.so.1)
 	cp "$ld" "$I/lib/"

@@ -40,7 +40,7 @@ recovery-kernel-export + dtb-export + boot-src ───────────
 |---|---|
 | `ramenv/glassine-ramread.c` with `-DGLASSINE_RECOVERY` | the core: protocol version 3, the local socket, the deploy partitions' write window |
 | `ramenv/init` | the RAM environment's init; with `/etc/glassine/recovery.version` it also does the recovery's part (below) |
-| `ramenv/recovery/status`, `describe`, `deploy`, `diag` | the tools the core runs (busybox `sh`): glassine-deploy's state, what an action does, the action, the diagnostics |
+| `ramenv/recovery/status`, `describe`, `deploy`, `diag`, `uncount` | the tools the core runs (busybox `sh`): glassine-deploy's state, what an action does, the action, the diagnostics, the loader's start count |
 | `ramenv/recovery/menu`, `glassine-rcall.c` | the console: a text menu, and its client of the core |
 | `ramenv/recovery/screen/` | the screen: `glassine-rscreen.c` (its client), `font-gen.c` (its type, at build time), `start` (waveform, programs) |
 | `ramenv/build.sh --recovery BOOT COMMIT` | the initramfs: the RAM environment's, plus the above, plus glassine-deploy |
@@ -53,7 +53,7 @@ pin the boot initramfs uses, so the recovery never runs a glassine-deploy other 
 one the system's boot was built with. The image holds:
 
 - `/sbin/glassine-deploy`;
-- `/usr/lib/glassine-boot/glassine-{state,root,accounts}.sh`;
+- `/usr/lib/glassine-boot/glassine-{state,root,accounts,bootpart}.sh`;
 - e2fsck, debugfs, dumpe2fs and btrfs, with their libraries and musl's loader.
 
 `/etc/glassine/recovery.version` names the boot commit, the device and a build hash.
@@ -188,6 +188,7 @@ Device config keys, in `ramenv/targets/<device>.conf` next to the `RAMENV_*` key
 | Key | Meaning |
 |---|---|
 | `RECOVERY_SYSTEM_LABEL`, `RECOVERY_USERDATA_LABEL` | the GPT names of the system partition and userdata (the Note Air: `system_b`, `userdata`, as in boot's `deploy.conf`) |
+| `RECOVERY_RECORD_LABEL` | the GPT name of the partition with the loader record in its raw form (the Note Air: `glassine-boot`); empty: no start count is written |
 | `RECOVERY_USERDATA_PREFIX` | glassine-deploy's `USERDATA_PREFIX` (`media/glassine`) |
 | `RECOVERY_IDLE` | seconds with no request from any client before the normal start (600) |
 | `RECOVERY_TOOL_LIMIT` | seconds a glassine-deploy run may take (900) |
@@ -439,7 +440,8 @@ Everything [the RAM environment guarantees](ramenv.md#read-only-until-armed) hol
 - nothing is mounted from the disks;
 - writes happen only in armed ranges, and never on a boot area.
 
-The recovery adds one window, for a confirmed DEPLOY only. The partitions given with
+The recovery adds one window, for a confirmed DEPLOY and, on another partition, for
+[the start count](#the-start-count). The partitions given with
 `--deploy-part` are the system partition and userdata. While `deploy` runs:
 
 - each of them gets `BLKROSET 0`. Its disk gets `force_ro 0` and `BLKROSET 0` on the
@@ -512,13 +514,35 @@ The deploy partitions are the partitions with those names on a served disk
 (`RAMENV_DISKS`). When two partitions share a name, neither is used. Each must be a
 partition of a served disk, not of a boot area, or the window doesn't open.
 
+## The start count
+
+The loader counts the starts that were not marked healthy (`unmarked` in its record;
+GlassineOS/boot `docs/boot-partition.md`). At its limit it starts this recovery instead of
+the system, whatever is picked in its start menu. So a restart from here puts the count
+back to 0 first (boot's spec 010, FR-014), or it would come back here every time.
+
+- It happens right before every restart the recovery makes: the idle one, and one a person
+  or a computer asked for, whatever its target.
+- The write window (above) is opened for the partition named by `RECOVERY_RECORD_LABEL`
+  only, with the same checks and the same close. `ramenv/recovery/uncount` writes
+  `unmarked=0` with the boot library's own record write: the slot not in use, read back.
+  Every other key stays.
+- A device whose record is on a FAT boot partition (a PC) is not covered: `uncount` takes
+  the raw form only.
+- It is left out, and logged, when ranges were armed in this start (the partition table may
+  have changed), when an earlier window is still held, or when the idle restart cuts off a
+  request that never ended. The restart comes in every case, also when the write fails.
+- `uncount` may take 20 s. On the idle restart nothing pets the watchdog meanwhile, so one
+  that hangs ends in the watchdog's reset.
+
 ## Idle, watchdog, limits
 
 These are the RAM environment's rules, with these additions:
 
 - **Idle.** With no request from any client for `RECOVERY_IDLE` (600 s), the recovery
   reboots into the normal start. The boot then picks as always: the candidate if it has
-  tries, else current (FR-013, SC-004). Nothing is changed on the way. The idle time
+  tries, else current (FR-013, SC-004). Nothing but [the start count](#the-start-count) is
+  changed on the way. The idle time
   starts again when a tool ends, and the idle reboot doesn't cut into a request that is
   running (it takes the request lock). A request that waits for its client instead
   holds that lock: a payload that stops coming (a USB host paused mid-WRITE, a hung
@@ -646,6 +670,11 @@ These are the RAM environment's rules, with these additions:
     The host checks: the waveform read from the seed, the whole script ran, exactly three
     operations confirmed (`deploy: … confirmed (local connection)`), no reboot asked, the
     idle restart, the seed disk and vda/vdb unchanged.
+  - `count-idle`, `count-asked`, `count-bad`, at once: the pool on QEMU's eMMC with a third
+    partition, `glassine-boot`, whose record counts 3 unhealthy starts. After the idle
+    restart and after a client's reboot, the image differs from what it was by one new
+    record with `unmarked=0`. With a record that isn't valid nothing is written, and the
+    restart comes all the same.
   - Every run checks the kernel's read-only state of every disk and partition, and that a
     write to each fails.
 - The screen, headless (`ramenv/test/screen-headless.sh`, arm64 Alpine with the

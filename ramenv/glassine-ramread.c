@@ -931,6 +931,10 @@ static const char *g_tools;              /* --tools DIR */
 static long g_tool_limit = 900;
 static char g_dpart[MAX_DEPLOY_PARTS][64]; /* --deploy-part */
 static int g_ndparts;
+static char g_record[64];                /* --record-part: the loader record's partition */
+/* the partitions the open window is for: the deploy partitions, or the record's */
+static char g_wpart[MAX_DEPLOY_PARTS][64];
+static int g_nwparts;
 static atomic_int g_wd_stop;             /* a tool that can't be stopped: no more petting */
 static __thread int t_local;             /* this thread serves the local socket */
 /* after a window that didn't close cleanly: no ARM, no DEPLOY until a restart */
@@ -1213,7 +1217,7 @@ static int window_unmount(void)
 {
 	unsigned dm[MAX_DEPLOY_PARTS][2];
 	int nd = 0;
-	for (int i = 0; i < g_ndparts; i++) if (!dev_of(g_dpart[i], &dm[nd][0], &dm[nd][1])) nd++;
+	for (int i = 0; i < g_nwparts; i++) if (!dev_of(g_wpart[i], &dm[nd][0], &dm[nd][1])) nd++;
 	for (int pass = 0; pass < 16; pass++) {
 		FILE *f = fopen("/proc/self/mountinfo", "r");
 		if (!f) return -1;
@@ -1290,12 +1294,12 @@ static int deploy_parts_rw(int on)
 	int bad = 0;
 	if (on) {
 		mounts_baseline();
-		for (int i = 0; i < g_ndparts; i++) {
-			struct disk *d = served_parent(g_dpart[i]);
-			if (!d) { say("%s: not a partition of a served disk", g_dpart[i]); bad = 1; continue; }
-			if (is_boot_area(d->name)) { say("%s: on a boot area, never written", g_dpart[i]); bad = 1; continue; }
-			if (set_force_ro(d->name, 0) < 0 || part_ro(d->name, 0) < 0 || part_ro(g_dpart[i], 0) < 0) {
-				say("%s: cannot be made writable: %s", g_dpart[i], strerror(errno));
+		for (int i = 0; i < g_nwparts; i++) {
+			struct disk *d = served_parent(g_wpart[i]);
+			if (!d) { say("%s: not a partition of a served disk", g_wpart[i]); bad = 1; continue; }
+			if (is_boot_area(d->name)) { say("%s: on a boot area, never written", g_wpart[i]); bad = 1; continue; }
+			if (set_force_ro(d->name, 0) < 0 || part_ro(d->name, 0) < 0 || part_ro(g_wpart[i], 0) < 0) {
+				say("%s: cannot be made writable: %s", g_wpart[i], strerror(errno));
 				bad = 1;
 			}
 		}
@@ -1306,7 +1310,7 @@ static int deploy_parts_rw(int on)
 			struct disk *d = &g_disk[i];
 			if (!d->block) continue;
 			int ro = 0, holds = 0;
-			for (int k = 0; k < g_ndparts; k++) if (served_parent(g_dpart[k]) == d) holds = 1;
+			for (int k = 0; k < g_nwparts; k++) if (served_parent(g_wpart[k]) == d) holds = 1;
 			if (!holds && (ioctl(d->fd, BLKROGET, &ro) < 0 || !ro)) { say("%s: not read-only", d->name); bad = 1; }
 			char path[PATH_MAX];
 			snprintf(path, sizeof path, "/sys/block/%.63s", d->name);
@@ -1319,7 +1323,7 @@ static int deploy_parts_rw(int on)
 				if (e->d_name[0] == '.') continue;
 				snprintf(path, sizeof path, "/sys/block/%.63s/%.255s/partition", d->name, e->d_name);
 				if (stat(path, &st) < 0) continue;
-				for (int k = 0; k < g_ndparts; k++) if (!strcmp(g_dpart[k], e->d_name)) mine = 1;
+				for (int k = 0; k < g_nwparts; k++) if (!strcmp(g_wpart[k], e->d_name)) mine = 1;
 				if (mine) continue;
 				snprintf(path, sizeof path, "/dev/%s", e->d_name);
 				int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -1331,9 +1335,9 @@ static int deploy_parts_rw(int on)
 		return bad ? -1 : 0;
 	}
 	int held = window_unmount() < 0;
-	for (int i = 0; i < g_ndparts; i++) {
-		struct disk *d = served_parent(g_dpart[i]);
-		if (dev_free(g_dpart[i]) < 0 || (d && dev_free(d->name) < 0)) held = 1;
+	for (int i = 0; i < g_nwparts; i++) {
+		struct disk *d = served_parent(g_wpart[i]);
+		if (dev_free(g_wpart[i]) < 0 || (d && dev_free(d->name) < 0)) held = 1;
 	}
 	/* every served disk, whatever happened above: read-only, its partitions too */
 	for (int i = 0; i < g_ndisks; i++) {
@@ -1351,6 +1355,43 @@ static int deploy_parts_rw(int on)
 	say("deploy: every disk read-only again%s%s", bad ? " (FAILED for one)" : "",
 	    held ? "; a deploy partition is still held: no ARM and no DEPLOY until a restart" : "");
 	return held || bad ? -1 : 0;
+}
+
+/* Before a restart (the caller holds the request lock): the loader's count of starts
+ * that weren't marked healthy goes back to 0 (docs/recovery.md, "The start count";
+ * boot's 010 FR-014). At its limit the loader starts this recovery again, whatever the
+ * person chose, so a restart from here has to begin a new round. The window is opened
+ * for the record's partition only, the tool `uncount` writes the record, the window
+ * closes. Not once ARM was taken in this start (the partition table may be another), nor
+ * with a window still held. Whatever fails is logged and the restart goes on: the count
+ * stays, as without this. */
+#define UNCOUNT_LIMIT 20
+static void start_count_clear(void)
+{
+	if (!g_record[0]) return;
+	if (g_armed != ARM_NEVER || g_window_broken) {
+		say("the start count is left as it is: %s", g_window_broken ? "a partition is still held" : "ranges were armed in this start");
+		return;
+	}
+	char dev[80], *argv[3] = { "uncount", dev, NULL }, *o;
+	size_t on;
+	long limit = g_tool_limit;
+	snprintf(dev, sizeof dev, "/dev/%s", g_record);
+	snprintf(g_wpart[0], sizeof g_wpart[0], "%s", g_record);
+	g_nwparts = 1;
+	phase(PH_DISK);
+	if (deploy_parts_rw(1) == 0) {
+		if (g_tool_limit > UNCOUNT_LIMIT) g_tool_limit = UNCOUNT_LIMIT;
+		phase(PH_TOOL);
+		int x = run_tool(argv, &o, &on);
+		phase(PH_DISK);
+		g_tool_limit = limit;
+		for (size_t i = 0; i < on; i++) if (o[i] == '\n') o[i] = i + 1 < on ? ';' : ' ';
+		say("before the restart: %.*s(exit %d)", (int)(on > 300 ? 300 : on), o ? o : "", x);
+		free(o);
+	} else say("the start count is left as it is: %s can't be made writable", g_record);
+	deploy_parts_rw(0);
+	phase(PH_WAIT);
 }
 
 /* DEPLOY (v3), refused once ARM was taken in this start: `length` bytes of text, lines `KEY VALUE`: `action A` (select, rollback,
@@ -1440,6 +1481,8 @@ static int op_deploy(int in, int out, const struct request *r)
 	if (g_window_broken) return reply(out, r, ST_IO, "an earlier DEPLOY's partitions are still held: restart first");
 	say("deploy: %s confirmed (%s connection)", token, t_local ? "local" : "computer");
 	g_deployed = 1;
+	memcpy(g_wpart, g_dpart, sizeof g_wpart);
+	g_nwparts = g_ndparts;
 	phase(PH_DISK);
 	if (deploy_parts_rw(1) < 0) {
 		int still = deploy_parts_rw(0) < 0;
@@ -1567,6 +1610,9 @@ static int handle(int in, int out, const uint8_t b[REQ_SIZE])
 		if (reply(out, &r, ST_OK, NULL) < 0) return -1;
 		say("reboot (%s) asked by the computer", r.index == REBOOT_NORMAL ? "normal" : r.index == REBOOT_BOOTLOADER ? "boot loader" : "the other system's recovery");
 		usleep(300000); /* let the answer leave */
+#ifdef GLASSINE_RECOVERY
+		start_count_clear();
+#endif
 		g_reboot((int)r.index);
 		return 0;
 	default:
@@ -1658,6 +1704,10 @@ static void *watchdog_thread(void *arg)
 		if (ph != PH_DISK && quiet > limit) {
 #endif
 			say("no request for %ld s: rebooting into the previous system", quiet);
+#ifdef GLASSINE_RECOVERY
+			/* this thread pets the watchdog: a tool that hangs here ends in its reset */
+			if (!held) start_count_clear();
+#endif
 			g_reboot(REBOOT_NORMAL);
 #ifdef GLASSINE_RECOVERY
 			if (!held) pthread_mutex_unlock(&g_op_lock);
@@ -1796,6 +1846,7 @@ static void usage(void)
 			"         [--watchdog-timeout S] [--connect-wait S] [--idle S] [--op-limit S] [--disk-wait S]\n");
 #ifdef GLASSINE_RECOVERY
 	fprintf(stderr, "         --tools DIR [--socket PATH] [--deploy-part NAME]... [--tool-limit S]\n"
+			"         [--record-part NAME]\n"
 			"         [--other-recovery REASON]\n");
 #endif
 	exit(2);
@@ -1829,6 +1880,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(a, "--other-recovery") && *v) g_other_reason = argv[++i];
 		else if (!strcmp(a, "--deploy-part") && g_ndparts < MAX_DEPLOY_PARTS && strlen(v) < 64 && !strchr(v, '/'))
 			snprintf(g_dpart[g_ndparts++], 64, "%s", argv[++i]);
+		else if (!strcmp(a, "--record-part") && strlen(v) < 64 && !strchr(v, '/')) snprintf(g_record, sizeof g_record, "%s", argv[++i]);
 #endif
 		else if (!strcmp(a, "--ffs")) ffs = argv[++i];
 		else if (!strcmp(a, "--stream")) stream = argv[++i];
@@ -1904,6 +1956,7 @@ int main(int argc, char **argv)
 		say("the local socket %s is open (version 3, no writes to disks)", sock);
 	}
 	for (int i = 0; i < g_ndparts; i++) say("deploy partition %s (writable only while a confirmed DEPLOY runs)", g_dpart[i]);
+	if (g_record[0]) say("loader record partition %s (writable only for the start count, before a restart)", g_record);
 #endif
 	if (ready) { int fd = open(ready, O_WRONLY | O_CREAT | O_CLOEXEC, 0644); if (fd >= 0) close(fd); }
 	say("serving %d disk%s on %s", g_ndisks, g_ndisks == 1 ? "" : "s", ffs ? ffs : stream);

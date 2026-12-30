@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The loader's count of starts that weren't marked healthy, back to 0 (docs/recovery.md,
+# "The start count"; GlassineOS/boot specs/010-uefi-deployments FR-014): `unmarked=0` in
+# the loader record, by the boot library's own write (the slot not in use, read back).
+# The daemon runs this right before a restart, with the record's partition writable for
+# this run only. Nothing else of the record changes. Exit 0: it is 0 now, or was.
+#   uncount DEVICE       the boot partition in its raw form
+. /lib/glassine-recovery/common.sh
+[ $# = 1 ] || { echo "usage: uncount DEVICE"; exit 2; }
+export GLASSINE_BI_BOOTPART_DEV=$1
+# shellcheck source=/dev/null
+. /usr/lib/glassine-boot/glassine-bootpart.sh
+GP_TMP=/run
+gp_open raw /proc/cmdline '' /run/boot-partition || { echo "$GP_WHY"; exit 1; }
+rc=0
+if ! gp_in_use "$GP_DIR"; then echo "$GP_WHY"; rc=1
+else
+	n=$(gp_get "$GP_REC" unmarked)
+	if [ "${n:-0}" = 0 ]; then echo "the start count is 0 already"
+	elif gp_write "$GP_DIR" unmarked=0; then echo "the start count is 0 (was $n)"
+	else echo "the start count stays $n: $GP_WHY"; rc=1
+	fi
+fi
+gp_clean
+gp_close
+exit $rc
