@@ -21,6 +21,9 @@
 #                           glassine-deploy works on; DEPLOY may write through them
 #   RECOVERY_RECORD_LABEL   the partition (GPT name) with the loader record in its raw form:
 #                           a restart from here puts its start count back to 0
+#   RECOVERY_RECORD_OFFSET  the record is in a FAT area this many bytes into that partition
+#                           instead (boot's board.conf BOOT_OFFSET); with a PARTUUID= label a
+#                           start from the second boot partition (glassine.boot=) counts there
 #   RECOVERY_USERDATA_PREFIX   glassine-deploy's USERDATA_PREFIX (default media/glassine)
 #   RECOVERY_IDLE           seconds without a request from any client before it
 #                           restarts into the normal start (default 600)
@@ -48,7 +51,7 @@ RAMENV_USB_VENDOR=0x1d6b RAMENV_USB_PRODUCT=0x0104 RAMENV_WATCHDOG=/dev/watchdog
 RAMENV_WATCHDOG_TIMEOUT='' RAMENV_CONNECT_WAIT='' RAMENV_IDLE='' RAMENV_OP_LIMIT='' RAMENV_DISK_WAIT=''
 RECOVERY=''
 [ -r /etc/glassine/recovery.version ] && RECOVERY=1
-RECOVERY_RECORD_LABEL='' RECOVERY_SYSTEM_LABEL='' RECOVERY_USERDATA_LABEL='' RECOVERY_USERDATA_PREFIX=media/glassine
+RECOVERY_RECORD_LABEL='' RECOVERY_RECORD_OFFSET='' RECOVERY_SYSTEM_LABEL='' RECOVERY_USERDATA_LABEL='' RECOVERY_USERDATA_PREFIX=media/glassine
 RECOVERY_IDLE=600 RECOVERY_TOOL_LIMIT='' RECOVERY_USB_SERIAL='' RECOVERY_TTYS='' RECOVERY_SCREEN=''
 RECOVERY_LABEL='' RECOVERY_OTHER_NAME='' RECOVERY_OTHER_LABEL='' RECOVERY_OTHER_REASON=''
 # >>glassine-extra
@@ -139,6 +142,16 @@ if [ -n "$RECOVERY" ]; then
 	[ -n "$RECOVERY_TOOL_LIMIT" ] && set -- "$@" --tool-limit "$RECOVERY_TOOL_LIMIT"
 	for p in $sysp $udp; do set -- "$@" --deploy-part "$p"; done
 	recp=''
+	if [ -n "$RECOVERY_RECORD_OFFSET" ]; then
+		# the loader that started this may be the second boot partition's: on the same
+		# disk only (the signature before the number)
+		b=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^glassine\.boot=//p' | head -n 1)
+		case $b in PARTUUID=*) [ "${b%-*}" != "${RECOVERY_RECORD_LABEL%-*}" ] || RECOVERY_RECORD_LABEL=$b ;; esac
+		{
+			echo "BOOT_OFFSET=$RECOVERY_RECORD_OFFSET"
+			echo "WRITE_MIN_SECTOR=$RECOVERY_WRITE_MIN_SECTOR"
+		} > /etc/glassine/record.conf
+	fi
 	[ -z "$RECOVERY_RECORD_LABEL" ] || recp=$(part "$RECOVERY_RECORD_LABEL")
 	[ -z "$recp" ] || set -- "$@" --record-part "$recp"
 	# the other system's recovery: offered only while this recovery has a partition of

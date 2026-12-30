@@ -45,6 +45,6 @@ mods() {	# mods LIST MODULE...: the modules and what they depend on, in load ord
 }
 base="$more virtio_blk configfs usbcore udc_core libcomposite dummy_hcd usb_f_fs i6300esb sdhci_pci mmc_block"
 mods load.list $base
-mods load-recovery.list $base ext4 btrfs overlay usb_f_acm cdc_acm virtio_console evdev uinput
+mods load-recovery.list $base ext4 btrfs overlay ${KIT_FAT:+loop vfat nls_cp437 nls_iso8859-1 nls_ascii nls_utf8} usb_f_acm cdc_acm virtio_console evdev uinput
 [ -z "${OWNER:-}" ] || chown -R "$OWNER" $O/Image $O/mods
 echo "kit.sh: $pkg ($rel), modules: $(tr '\n' ' ' < $O/mods/load.list); recovery: $(tr '\n' ' ' < $O/mods/load-recovery.list)"

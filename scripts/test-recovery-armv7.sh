@@ -67,7 +67,7 @@ elif [ $rc != 0 ]; then echo "test-recovery-armv7: the screen's headless test fa
 [ "${1:-}" != --no-qemu ] || exit 0
 
 echo "== the guest kernel"
-timeout 1800 docker run --rm --platform "linux/$NATIVE" -e KIT_ARCH=armhf -e OWNER="$OWN" \
+timeout 1800 docker run --rm --platform "linux/$NATIVE" -e KIT_ARCH=armhf -e KIT_FAT=1 -e OWNER="$OWN" \
 	-v "$P/ramenv/test/kit.sh:/run/kit.sh:ro" -v "$O/kit:/out" debian:trixie sh /run/kit.sh
 
 echo "== QEMU"

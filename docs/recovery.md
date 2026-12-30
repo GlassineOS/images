@@ -188,7 +188,8 @@ Device config keys, in `ramenv/targets/<device>.conf` next to the `RAMENV_*` key
 | Key | Meaning |
 |---|---|
 | `RECOVERY_SYSTEM_LABEL`, `RECOVERY_USERDATA_LABEL` | the GPT names of the system partition and userdata (the Note Air: `system_b`, `userdata`, as in boot's `deploy.conf`) |
-| `RECOVERY_RECORD_LABEL` | the GPT name of the partition with the loader record in its raw form (the Note Air: `glassine-boot`); empty: no start count is written |
+| `RECOVERY_RECORD_LABEL` | the GPT name of the partition with the loader record in its raw form (the Note Air: `glassine-boot`), or its `PARTUUID=`; empty: no start count is written |
+| `RECOVERY_RECORD_OFFSET` | bytes into that partition where a FAT area with the record starts (the Reader: `2097152`); empty: the raw form |
 | `RECOVERY_USERDATA_PREFIX` | glassine-deploy's `USERDATA_PREFIX` (`media/glassine`) |
 | `RECOVERY_IDLE` | seconds with no request from any client before the normal start (600) |
 | `RECOVERY_TOOL_LIMIT` | seconds a glassine-deploy run may take (900) |
@@ -527,8 +528,12 @@ back to 0 first (boot's spec 010, FR-014), or it would come back here every time
   only, with the same checks and the same close. `ramenv/recovery/uncount` writes
   `unmarked=0` with the boot library's own record write: the slot not in use, read back.
   Every other key stays.
-- A device whose record is on a FAT boot partition (a PC) is not covered: `uncount` takes
-  the raw form only.
+- With `RECOVERY_RECORD_OFFSET` the record is in the FAT area that many bytes into that
+  partition (the i.MX6SL Reader). `uncount` mounts it for the write and unmounts it before
+  the window closes. When the loader of the second boot partition started this recovery
+  (`glassine.boot=PARTUUID=` on the command line), the count is put back there; an identity
+  on another disk is ignored.
+- A PC's boot partition, a whole FAT partition, is not covered.
 - It is left out, and logged, when ranges were armed in this start (the partition table may
   have changed), when an earlier window is still held, or when the idle restart cuts off a
   request that never ended. The restart comes in every case, also when the write fails.

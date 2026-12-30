@@ -17,6 +17,9 @@
 #           rollback, reset, DIAG (the real glassine-deploy, the partitions by PARTUUID).
 #   The watchdog is the guest kernel's software one (32-bit Debian has no driver for a
 #   QEMU watchdog device).
+#   count   the loader's start count back to 0 before the idle restart, in the FAT area of a
+#           boot partition: count-first, count-second (glassine.boot= names the second),
+#           count-other (it names another disk: the first), count-bad (no valid record).
 #   screen  the production screen start script, panel program (--sim: no display) and
 #           client, driven by screen-drive (a touchscreen and a power key) through
 #           screen/qemu.events. The waveform tool is the image's own, on an invented
@@ -24,7 +27,7 @@
 # Prints ok/FAIL lines; exit 0 = all passed.
 set -eu
 trap 'mkdir -p /out/logs; cp $W/*.log $W/*.client /out/logs/ 2>/dev/null; [ -z "${OWNER:-}" ] || chown -R "$OWNER" /out/logs' EXIT
-apk add -q qemu-system-arm python3 sfdisk cpio gzip coreutils btrfs-progs e2fsprogs e2fsprogs-extra >/dev/null
+apk add -q qemu-system-arm python3 sfdisk cpio gzip coreutils btrfs-progs e2fsprogs e2fsprogs-extra dosfstools mtools >/dev/null
 W=/tmp/w; rm -rf $W; mkdir -p $W/prod $W/t
 fails=0
 ok() { echo "ok   $*"; }
@@ -130,7 +133,7 @@ qemu() {	# qemu RUN EMMC [extra args]: the guest, its console to $W/RUN.log
 	r=$1 img=$2; shift 2
 	timeout 1800 qemu-system-arm -M virt,highmem=off -cpu cortex-a15 -smp 2 -m 512 -nographic -no-reboot \
 		-kernel /out/Image -initrd $W/t/$r.initrd \
-		-append "console=ttyAMA0 loglevel=6 panic=5 rdinit=/init" \
+		-append "console=ttyAMA0 loglevel=6 panic=5 rdinit=/init${WORDS:+ $WORDS}" \
 		-device sdhci-pci -drive if=none,id=emmc,file=$img,format=raw \
 		-device emmc,drive=emmc,boot-partition-size=1048576 -nic none "$@" > $W/$r.log 2>&1
 }
@@ -180,6 +183,56 @@ has deploy 'glassine-ramread: no request for [0-9]* s: rebooting' "the idle time
 # the eMMC up to the system partition, byte for byte (the boot areas and partitions)
 cmp -s -n $((B + 49152 * 512)) $W/pool.img $W/d.img && ok "deploy: nothing before the system partition changed (cmp)" \
 	|| bad "deploy: something before the system partition changed"
+
+# --- count ----------------------------------------------------------------------------
+AO=1048576 AL=1048576	# the FAT area: the partitions here are 2 MiB
+for n in count-first count-second count-other count-bad; do
+	emmc $W/$n.img 64 40000
+	for p in 40960 45056; do
+		mkfs.vfat -C $W/fat.img $((AL / 1024)) > /dev/null
+		mmd -i $W/fat.img ::glassine
+		python3 /src/test/loader-record.py slots $W/slot.a $W/slot.b $([ $n = count-bad ] && echo bad || echo 3)
+		mcopy -i $W/fat.img $W/slot.a ::glassine/loader.a; mcopy -i $W/fat.img $W/slot.b ::glassine/loader.b
+		dd if=$W/fat.img of=$W/user.img bs=512 seek=$((p + AO / 512)) conv=notrunc status=none; rm $W/fat.img
+	done
+	join $W/$n.img; cp $W/$n.img $W/$n.was
+	testcpio $n "RAMENV_TRANSPORT=stream
+RAMENV_STREAM=/dev/ramread-stream
+RECOVERY_IDLE=20
+RECOVERY_SCREEN=
+RECOVERY_TTYS=
+RECOVERY_RECORD_OFFSET=$AO"
+	pack $n
+done
+for n in count-first count-second count-other count-bad; do
+	w=; [ $n != count-second ] || w=glassine.boot=PARTUUID=474c5352-02
+	[ $n != count-other ] || w=glassine.boot=PARTUUID=11223344-02
+	( WORDS=$w; qemu $n $W/$n.img -device virtio-serial-pci -chardev socket,id=rr,path=$W/$n.sock,server=on,wait=off \
+		-device virtserialport,chardev=rr,name=glassine.ramread && echo 0 > $W/$n.rc ) &
+done
+wait
+fat() { dd if=$W/$1 of=$2 bs=512 skip=$((B / 512 + $3 + AO / 512)) count=$((AL / 512)) status=none; }
+for n in count-first count-second count-other count-bad; do
+	[ "$(cat $W/$n.rc 2>/dev/null)" = 0 ] && ok "$n: restarted by itself" || bad "$n: qemu exit (timeout or failure)"
+	qtest $n
+	if grep -aq 'deploy: every disk read-only again' $W/$n.log && ! grep -aq 'every disk read-only again (FAILED\|still held' $W/$n.log
+	then ok "$n: the window closed again"; else bad "$n: the window"; fi
+	P=40960; [ $n != count-second ] || P=45056
+	S=$((B + P * 512 + AO))
+	if cmp -s -n $S $W/$n.img $W/$n.was && cmp -s $W/$n.img $W/$n.was $((S + AL)) $((S + AL))
+	then ok "$n: nothing outside that FAT area changed (cmp)"; else bad "$n: something outside the FAT area changed"; fi
+	fat $n.img $W/fat.new $P; fat $n.was $W/fat.old $P
+	fsck.fat -n $W/fat.new > $W/fsck.log 2>&1 && ok "$n: the file system is clean" || bad "$n: fsck.fat: $(tail -n 2 $W/fsck.log)"
+	for s in a b; do for v in old new; do rm -f $W/$v.$s; mcopy -i $W/fat.$v ::glassine/loader.$s $W/$v.$s; done; done
+	if [ $n = count-bad ]; then
+		grep -aq 'before the restart: .*(exit 1)' $W/$n.log && cmp -s $W/old.a $W/new.a && cmp -s $W/old.b $W/new.b \
+			&& ok "$n: said, the slots as they were, restarted all the same" || bad "$n: the record that isn't valid"
+	else
+		has $n 'before the restart: the start count is 0 (was 3) (exit 0)' "the log says 3 -> 0"
+		cmp -s $W/old.b $W/new.b && python3 /src/test/loader-record.py slot $W/old.b $W/new.a \
+			&& ok "$n: one new record with unmarked=0 in the slot not in use" || bad "$n: the record"
+	fi
+done
 
 # --- screen ---------------------------------------------------------------------------
 testcpio screen 'RAMENV_TRANSPORT=stream

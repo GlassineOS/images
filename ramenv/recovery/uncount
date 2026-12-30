@@ -5,14 +5,21 @@
 # the loader record, by the boot library's own write (the slot not in use, read back).
 # The daemon runs this right before a restart, with the record's partition writable for
 # this run only. Nothing else of the record changes. Exit 0: it is 0 now, or was.
-#   uncount DEVICE       the boot partition in its raw form
+#   uncount DEVICE       the boot partition: in its raw form, or with a FAT area behind a
+#                        base layer (the init's record.conf: BOOT_OFFSET, WRITE_MIN_SECTOR)
 . /lib/glassine-recovery/common.sh
 [ $# = 1 ] || { echo "usage: uncount DEVICE"; exit 2; }
 export GLASSINE_BI_BOOTPART_DEV=$1
 # shellcheck source=/dev/null
 . /usr/lib/glassine-boot/glassine-bootpart.sh
 GP_TMP=/run
-gp_open raw /proc/cmdline '' /run/boot-partition || { echo "$GP_WHY"; exit 1; }
+form=raw
+if [ -r /etc/glassine/record.conf ]; then
+	form=uefi
+	# shellcheck source=/dev/null
+	. /etc/glassine/record.conf
+fi
+gp_open $form /proc/cmdline '' /run/boot-partition || { echo "$GP_WHY"; exit 1; }
 rc=0
 if ! gp_in_use "$GP_DIR"; then echo "$GP_WHY"; rc=1
 else
@@ -23,5 +30,5 @@ else
 	fi
 fi
 gp_clean
-gp_close
+gp_close || { echo "$GP_WHY"; rc=1; }
 exit $rc
