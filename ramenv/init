@@ -19,6 +19,8 @@
 # also reads (the same file):
 #   RECOVERY_SYSTEM_LABEL, RECOVERY_USERDATA_LABEL   the partitions (GPT names) that
 #                           glassine-deploy works on; DEPLOY may write through them
+#   RECOVERY_RECORD_LABEL   the partition (GPT name) with the loader record in its raw form:
+#                           a restart from here puts its start count back to 0
 #   RECOVERY_USERDATA_PREFIX   glassine-deploy's USERDATA_PREFIX (default media/glassine)
 #   RECOVERY_IDLE           seconds without a request from any client before it
 #                           restarts into the normal start (default 600)
@@ -46,7 +48,7 @@ RAMENV_USB_VENDOR=0x1d6b RAMENV_USB_PRODUCT=0x0104 RAMENV_WATCHDOG=/dev/watchdog
 RAMENV_WATCHDOG_TIMEOUT='' RAMENV_CONNECT_WAIT='' RAMENV_IDLE='' RAMENV_OP_LIMIT='' RAMENV_DISK_WAIT=''
 RECOVERY=''
 [ -r /etc/glassine/recovery.version ] && RECOVERY=1
-RECOVERY_SYSTEM_LABEL='' RECOVERY_USERDATA_LABEL='' RECOVERY_USERDATA_PREFIX=media/glassine
+RECOVERY_RECORD_LABEL='' RECOVERY_SYSTEM_LABEL='' RECOVERY_USERDATA_LABEL='' RECOVERY_USERDATA_PREFIX=media/glassine
 RECOVERY_IDLE=600 RECOVERY_TOOL_LIMIT='' RECOVERY_USB_SERIAL='' RECOVERY_TTYS='' RECOVERY_SCREEN=''
 RECOVERY_LABEL='' RECOVERY_OTHER_NAME='' RECOVERY_OTHER_LABEL='' RECOVERY_OTHER_REASON=''
 [ -r /etc/glassine/ramenv.conf ] && . /etc/glassine/ramenv.conf
@@ -108,6 +110,9 @@ if [ -n "$RECOVERY" ]; then
 		--idle "$RECOVERY_IDLE" --connect-wait "$RECOVERY_IDLE"
 	[ -n "$RECOVERY_TOOL_LIMIT" ] && set -- "$@" --tool-limit "$RECOVERY_TOOL_LIMIT"
 	for p in $sysp $udp; do set -- "$@" --deploy-part "$p"; done
+	recp=''
+	[ -z "$RECOVERY_RECORD_LABEL" ] || recp=$(part "$RECOVERY_RECORD_LABEL")
+	[ -z "$recp" ] || set -- "$@" --record-part "$recp"
 	# the other system's recovery: offered only while this recovery has a partition of
 	# its own with an image in it, and the other's holds another image. Without that
 	# the boot loader starts this recovery from the other's partition (or there is

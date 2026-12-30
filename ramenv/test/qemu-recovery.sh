@@ -29,6 +29,11 @@
 #            screen/qemu.events: select, rollback and reset confirmed, cancels by touch
 #            and by the power key, taps and holds from before a confirmation (ignored),
 #            diagnostics, restart cancelled, the idle notice and the restart.
+#   count    the pool on QEMU's eMMC with a third partition, glassine-boot, whose loader
+#            record counts 3 unhealthy starts (its limit); three runs at once: count-idle
+#            (the idle restart), count-asked (a client's reboot), count-bad (a record that
+#            isn't valid: the restart comes all the same). The images are compared with
+#            what they were: one new record with unmarked=0, or nothing.
 # Each run ends by the recovery's idle restart (deploy, console, screen) or the client's
 # reboot (usb). test/check.sh checks in the guest that every disk and partition is read-only.
 # Prints ok/FAIL lines.
@@ -146,9 +151,9 @@ EOF
 	cat /out/recovery.cpio.gz $W/t/$1.cpio.gz > $W/t/$1.initrd
 }
 qemu() {	# qemu RUN [extra args]: the guest, its console to $W/RUN.log; vda, vdb, and
-	# POOL (an image) as vdc
+	# POOL (an image) as vdc; VDA and VDB: others in their place (runs at once can't share)
 	r=$1; shift
-	set -- -drive file=$W/vda.img,format=raw,if=virtio -drive file=$W/vdb.img,format=raw,if=virtio \
+	set -- -drive file=${VDA:-$W/vda.img},format=raw,if=virtio -drive file=${VDB:-$W/vdb.img},format=raw,if=virtio \
 		${POOL:+-drive file=$POOL,format=raw,if=virtio} "$@"
 	timeout 1200 qemu-system-aarch64 -M virt -cpu cortex-a57 -smp 2 -m 1024 -nographic -no-reboot \
 		-kernel /out/Image -initrd $W/t/$r.initrd \
@@ -374,8 +379,57 @@ grep -aq 'glassine-ramread: reboot (' $W/screen.log && bad "screen: a reboot was
 [ "$(sha $W/vdd.img)" = "$D0" ] && ok "screen: the seed disk vdd unchanged" || bad "screen: the seed disk vdd changed"
 [ "$(sha $W/vda.img)" = "$A0" ] && [ "$(sha $W/vdb.img)" = "$B0" ] && ok "screen: vda.img and vdb.img unchanged" || bad "screen: vda.img or vdb.img changed"
 
+# --- count: the loader's start count back to 0 before a restart ----------------------
+cp $W/pool.img $W/cpool.img
+sgdisk -n 3:0:+4M -c 3:glassine-boot $W/cpool.img > /dev/null
+S3=$(sgdisk -i 3 $W/cpool.img | sed -n 's/^First sector: \([0-9]*\).*/\1/p')
+CO=$((2097152 + S3 * 512)) CL=4194304
+for r in count-idle:3 count-asked:3 count-bad:bad; do
+	n=${r%:*}
+	cat $W/pmmcb.img $W/cpool.img > $W/$n.img
+	python3 /src/test/loader-record.py make $W/$n.img $CO $CL "${r#*:}"
+	cp $W/$n.img $W/$n.was
+	cp $W/vda.img $W/$n.vda; cp $W/vdb.img $W/$n.vdb
+	i=20; [ $n != count-asked ] || i=300
+	testcpio $n "$common
+RAMENV_DISKS=\"vd[a-z] mmcblk[0-9] mmcblk[0-9]boot[0-9]\"
+RAMENV_TRANSPORT=stream
+RAMENV_STREAM=/dev/ramread-stream
+RECOVERY_RECORD_LABEL=glassine-boot
+RECOVERY_IDLE=$i"
+done
+POOL=
+for n in count-idle count-asked count-bad; do
+	( VDA=$W/$n.vda VDB=$W/$n.vdb; qemu $n -device sdhci-pci -drive if=none,id=emmc,file=$W/$n.img,format=raw \
+		-device emmc,drive=emmc,boot-partition-size=1048576 -device virtio-serial-pci \
+		-chardev socket,id=rr,path=$W/$n.sock,server=on,wait=off \
+		-device virtserialport,chardev=rr,name=glassine.ramread && echo 0 > $W/$n.rc ) &
+done
+# not before the guest's read-only checks are through: the window opens for the restart
+i=0; until grep -aq 'QTEST info read-only checks done' $W/count-asked.log 2>/dev/null || [ $i -ge 300 ]; do sleep 1; i=$((i + 1)); done
+# and past the kernel's limit for a program's log lines (10 in 5 s), used up by the start's
+sleep 6
+python3 /src/test/loader-record.py reboot $W/count-asked.sock || bad "count-asked: the client"
+wait
+for n in count-idle count-asked count-bad; do
+	[ "$(cat $W/$n.rc 2>/dev/null)" = 0 ] && ok "$n: restarted by itself" || bad "$n: qemu exit (timeout or failure)"
+	qtest $n
+	[ "$(sha $W/$n.vda)" = "$A0" ] && [ "$(sha $W/$n.vdb)" = "$B0" ] && ok "$n: vda and vdb unchanged" || bad "$n: vda or vdb changed"
+	grep -aq 'glassine-ramread: deploy: every disk read-only again (FAILED\|still held' $W/$n.log && bad "$n: the window did not close" \
+		|| { grep -aq 'glassine-ramread: deploy: every disk read-only again' $W/$n.log && ok "$n: the window closed again" || bad "$n: no window"; }
+	case $n in
+	count-bad) grep -aq 'glassine-ramread: before the restart: .*(exit 1)' $W/$n.log && cmp -s $W/$n.img $W/$n.was \
+			&& ok "$n: said, nothing written, restarted all the same" || bad "$n: the record that isn't valid" ;;
+	*) grep -aq 'glassine-ramread: before the restart: the start count is 0 (was 3) (exit 0)' $W/$n.log && ok "$n: the log says 3 -> 0" || bad "$n: no count in the log"
+		python3 /src/test/loader-record.py check $W/$n.was $W/$n.img $CO $CL && ok "$n: one new record with unmarked=0, every other byte as it was" \
+			|| bad "$n: the image" ;;
+	esac
+done
+grep -aq 'glassine-ramread: reboot (normal) asked' $W/count-asked.log && ok "count-asked: the client's reboot" || bad "count-asked: the client's reboot"
+grep -aq 'glassine-ramread: no request for [0-9]* s: rebooting' $W/count-idle.log && ok "count-idle: the idle restart" || bad "count-idle: the idle restart"
+
 # --- nothing else changed -----------------------------------------------------------
 [ "$(sha $W/vda.img)" = "$A0" ] && [ "$(sha $W/vdb.img)" = "$B0" ] && ok "vda.img and vdb.img unchanged after all runs" || bad "vda.img or vdb.img changed"
-grep -aq 'Trying to write to read-only block-device' $W/usb.log $W/deploy.log $W/console.log $W/screen.log && bad "a write reached a read-only block device" || ok "no write reached a read-only block device"
+grep -aq 'Trying to write to read-only block-device' $W/usb.log $W/deploy.log $W/console.log $W/screen.log $W/count-*.log && bad "a write reached a read-only block device" || ok "no write reached a read-only block device"
 echo "qemu-recovery: $fails failed"
 [ $fails = 0 ]

@@ -486,6 +486,23 @@ int main(void)
 	r = get_rsp();
 	usleep(800000); /* the answer leaves first, then the reboot */
 	CHECK(r.status == 0 && rebooted == 0, "local: REBOOT reaches the reboot hook");
+	/* the start count: with a record partition that can't be opened for writing, and
+	 * with ranges armed in this start, the tool doesn't run and the restart goes on */
+	char ran[1200], body[1300];
+	snprintf(ran, sizeof ran, "%s/uncounted", dir);
+	snprintf(body, sizeof body, "#!/bin/sh\n: > %s\n", ran);
+	tool("uncount", body);
+	snprintf(g_record, sizeof g_record, "no-such-part");
+	for (int i = 0; i < 2; i++) {
+		int was = g_armed, broken = g_window_broken;
+		g_armed = i ? ARM_ARMED : ARM_NEVER;
+		g_window_broken = 0;
+		start_count_clear();
+		CHECK(fsize(ran) < 0, "the start count with %s: left alone", i ? "ranges armed" : "a record partition that isn't there");
+		g_armed = was;
+		g_window_broken = broken;
+	}
+	g_record[0] = 0;
 
 	{	/* a client that sends a WRITE header and part of its payload, then stalls
 		 * without going away: it holds the request lock, so the idle reboot can't
