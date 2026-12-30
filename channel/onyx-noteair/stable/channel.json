@@ -2,9 +2,24 @@
   "format": 1,
   "target": "onyx-noteair",
   "channel": "stable",
-  "serial": 5,
-  "published": "2026-12-29T19:37:55Z",
+  "serial": 6,
+  "published": "2026-12-30T20:48:21Z",
   "bases": [
+    {
+      "base": "20261230-3a68956ebf5420a4",
+      "uuid": "73143041-d5e8-d148-a4fc-ec16c3f4dbf5",
+      "parent": "20261229-a28b6062e60a86e1",
+      "delta": {
+        "url": "https://github.com/GlassineOS/images/releases/download/base-onyx-noteair-20261230-3a68956ebf5420a4/base.from-20261229-a28b6062e60a86e1.btrfs.zst",
+        "size": 2143451,
+        "sha256": "95feb181e4af969d29a94c01d00d3711c6a4dec44f1384bafa0089a84872c3bc"
+      },
+      "full": {
+        "url": "https://github.com/GlassineOS/images/releases/download/full-onyx-noteair-20261230-3a68956ebf5420a4/base.btrfs.zst",
+        "size": 362534357,
+        "sha256": "8421f1df301ffeb4fec88d4527ca0133c79f1eab972c61bf0fbe2d8f5ae679dc"
+      }
+    },
     {
       "base": "20261229-a28b6062e60a86e1",
       "uuid": "375c670e-c7b6-9a4e-87cb-c67f4c938659",
@@ -13,11 +28,6 @@
         "url": "https://github.com/GlassineOS/images/releases/download/base-onyx-noteair-20261229-a28b6062e60a86e1/base.from-20261229-6abe122ddc747c88.btrfs.zst",
         "size": 670313,
         "sha256": "54a85da711cc843289d12fa0c2599c9bd59b224c2ddc021d541240f6f2a435d2"
-      },
-      "full": {
-        "url": "https://github.com/GlassineOS/images/releases/download/full-onyx-noteair-20261229-a28b6062e60a86e1/base.btrfs.zst",
-        "size": 362413026,
-        "sha256": "ec046969482b95341a08d506838841f26dee54b92e844bc35d58c84fb1c40fac"
       }
     },
     {
