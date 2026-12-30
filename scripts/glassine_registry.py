@@ -111,9 +111,10 @@ def release_ref(release):
 
 
 def lookup_release(release, timeout=LOOKUP_TIMEOUT):
-    """The kernel tree published under release: {'state': 'published', 'tree', 'ref'} with
-    the release.tree annotation (scripts/kernel-release-check's tree id), or {'state':
-    'missing' | 'error', 'why'} as lookup answers."""
+    """The kernel tree published under release: {'state': 'published', 'tree', 'bare',
+    'ref'} with the release.tree and release.tree-bare annotations (the tree ids of
+    scripts/kernel-release-check; 'bare' is '' on an export published before it), or
+    {'state': 'missing' | 'error', 'why'} as lookup answers."""
     ref = release_ref(release)
     if ref is None:
         return {'state': 'error', 'why': f'release {release!r} isn\'t a registry tag'}
@@ -143,7 +144,10 @@ def lookup_release(release, timeout=LOOKUP_TIMEOUT):
         return {'state': 'error', 'why': f'{ref}: its annotations name export {ann.get("export")!r}, '
                                           f'release {ann.get("release")!r}, tree {ann.get("release.tree")!r}'}
     digest = 'sha256:' + hashlib.sha256(p.stdout).hexdigest()
-    return {'state': 'published', 'tree': ann['release.tree'], 'key': ann.get('key', ''),
+    bare = ann.get('release.tree-bare', '')
+    if bare and not re.fullmatch(r'[0-9a-f]{64}', bare):
+        return {'state': 'error', 'why': f'{ref}: its annotations name bare tree {bare!r}'}
+    return {'state': 'published', 'tree': ann['release.tree'], 'bare': bare, 'key': ann.get('key', ''),
             'ref': f'{package("kernel-export")}@{digest}'}
 
 
