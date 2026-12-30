@@ -255,6 +255,20 @@ RUN --mount=type=bind,from=linux-imx6sl-src,source=/src/linux,target=/src/linux 
     --mount=type=cache,id=${KCACHE}-${KERNEL_BUILD_DIGEST},target=/cache,sharing=locked \
     REPO=$LINUX COMMIT=$LINUX_IMX6SL BUILDER=$KERNEL_BUILD_IMAGE@$KERNEL_BUILD_DIGEST JOBS=$JOBS sh /run/kernel-arm.sh build
 
+# The 32-bit recovery's kernel (docs/recovery.md): kernel-imx6sl's source and commit,
+# everything built in, no modules, no firmware, the zImage an EFI stub. Its own script
+# and cache mount, so kernel-imx6sl's key and objects stay as they are.
+FROM kernel-build-armv7 AS kernel-imx6slrecovery
+ARG KERNEL_BUILD_IMAGE KERNEL_BUILD_DIGEST LINUX LINUX_IMX6SL
+ARG RKCACHE=kernel-imx6slrecovery
+ARG JOBS
+RUN --mount=type=bind,from=linux-imx6sl-src,source=/src/linux,target=/src/linux \
+    --mount=type=bind,source=stages/kernel-imx6slrecovery,target=/run/stage \
+    --mount=type=bind,source=scripts/kernel-features,target=/run/features \
+    --mount=type=bind,source=scripts/kernel-arm-recovery.sh,target=/run/kernel.sh \
+    --mount=type=cache,id=${RKCACHE}-${KERNEL_BUILD_DIGEST},target=/cache,sharing=locked \
+    REPO=$LINUX COMMIT=$LINUX_IMX6SL BUILDER=$KERNEL_BUILD_IMAGE@$KERNEL_BUILD_DIGEST JOBS=$JOBS sh /run/kernel.sh build
+
 FROM kernel-${KERNEL} AS kernel
 FROM scratch AS kernel-export
 COPY --from=kernel /out/ /
@@ -739,6 +753,46 @@ RUN --mount=type=bind,from=recovery-kernel-export,source=/modules,target=/run/mo
 
 FROM scratch AS recovery-export
 COPY --from=recovery-boot /out/ /
+# The recovery of a 32-bit e-reader without UEFI (docs/recovery.md, "A device without
+# UEFI: the i.MX6SL"): the same sources, built in 32-bit Alpine with its own lock, with
+# glassine-deploy at BOOT_COMMIT_ARMV7 (the commit that device's boot initramfs is built
+# from), and the panel's adapter and waveform tool of the device stage's rootfs. Its
+# export isn't a boot image: the loader starts it from a FAT area, as a kernel set.
+#
+#   alpine → recovery-armv7 (tools) + boot-src-armv7 → recovery-initramfs-armv7 ─┐
+#   recovery-kernel-export + dtb-export-armv7 ──────────────────────────────────┴→ recovery-set-armv7
+#                                                        → recovery-export-armv7
+#
+#   docker buildx build --platform linux/arm/v7 --target recovery-export-armv7 \
+#       --build-arg DEVICE=tolino-vision3hd --build-arg KERNEL=imx6sl -o type=local,dest=out .
+FROM alpine AS recovery-armv7
+ARG LOCK=check
+RUN --mount=type=bind,source=stages/recovery/packages.armv7,target=/run/stage/packages \
+    --mount=type=bind,source=stages/recovery/lock.armv7,target=/run/stage/lock.armv7 \
+    --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \
+    --mount=type=cache,target=/var/cache/apk,sharing=locked \
+    LOCK=$LOCK sh /run/apk-stage.sh
+
+FROM recovery-armv7 AS recovery-initramfs-armv7
+ARG DEVICE BOOT_COMMIT_ARMV7
+RUN --mount=type=bind,source=ramenv,target=/src/ramenv \
+    --mount=type=bind,source=ramenv/targets/${DEVICE}.conf,target=/run/ramenv.conf \
+    --mount=type=bind,source=stages/device-${DEVICE}/rootfs,target=/run/device \
+    --mount=type=bind,from=boot-src-armv7,source=/src/boot,target=/src/boot \
+    RECOVERY_DEVICE_ROOTFS=/run/device sh /src/ramenv/build.sh --recovery /src/boot "$BOOT_COMMIT_ARMV7" \
+       /src/ramenv /run/ramenv.conf "$DEVICE" /out/recovery
+
+FROM --platform=linux/amd64 ${KERNEL_BUILD_IMAGE}@${KERNEL_BUILD_DIGEST} AS recovery-set-armv7
+ARG DEVICE
+RUN --mount=type=bind,from=recovery-kernel-export,source=/modules,target=/run/modules \
+    --mount=type=bind,from=dtb-export-armv7,source=/boot/dtb,target=/run/dtb \
+    --mount=type=bind,from=recovery-initramfs-armv7,source=/out/recovery,target=/run/recovery \
+    --mount=type=bind,source=ramenv/targets/${DEVICE}.conf,target=/run/ramenv.conf \
+    --mount=type=bind,source=scripts/recovery-set.sh,target=/run/recovery-set.sh \
+    DEVICE=$DEVICE sh /run/recovery-set.sh
+
+FROM scratch AS recovery-export-armv7
+COPY --from=recovery-set-armv7 /out/ /
 # ---------------------------------------------------------------------------------------
 
 # Build leftovers out, so two builds of the same inputs give the same tree: the machine

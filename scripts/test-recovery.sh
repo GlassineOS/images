@@ -30,6 +30,9 @@ timeout 300 "$O/unit"
 echo "== unit (version 3)"
 ${CC:-cc} -DGLASSINE_RECOVERY -O2 -Wall -Wextra -Wno-unused-function -pthread -o "$O/unit-recovery" "$P/ramenv/test/unit-recovery.c"
 timeout 300 "$O/unit-recovery"
+echo "== unit (what is never armed for writing)"
+${CC:-cc} -DGLASSINE_RECOVERY -O2 -Wall -Wextra -Wno-unused-function -pthread -o "$O/unit-guard" "$P/ramenv/test/unit-guard.c"
+timeout 300 "$O/unit-guard"
 [ "${1:-}" != --unit-only ] || exit 0
 
 echo "== the recovery stage (production initramfs)"

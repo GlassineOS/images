@@ -4,6 +4,9 @@
 # On a native arm64 runner: the builds and the headless pages run unemulated, the guest is
 # emulated. Not part of it: the device's own kernel, boot loader, USB, panel, touchscreen
 # and power key.
+# The job reader is the 32-bit e-reader's recovery (scripts/test-recovery-armv7.sh, and its
+# export with the recovery kernel cross-built): on an x86-64 runner with qemu-user, since
+# GitHub's arm64 runners have no 32-bit ARM mode.
 name: recovery
 on:
   pull_request:
@@ -15,6 +18,11 @@ on:
       - scripts/apk-stage.sh
       - scripts/git-fetch.sh
       - scripts/test-recovery.sh
+      - scripts/test-recovery-armv7.sh
+      - scripts/recovery-set.sh
+      - scripts/kernel-arm-recovery.sh
+      - stages/kernel-imx6slrecovery/**
+      - stages/device-tolino-vision3hd/rootfs/**
       - .github/workflows/recovery.yml
   push:
     branches: [main]
@@ -42,4 +50,29 @@ jobs:
             .out/test-recovery/*.log
             .out/test-recovery/kit/logs-recovery
             .out/test-recovery/kit/screen
+          if-no-files-found: ignore
+
+  reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm
+      - uses: docker/setup-buildx-action@v4
+      - run: sh scripts/test-recovery-armv7.sh
+      - name: the recovery's files (the kernel's configuration and both size limits)
+        run: |
+          docker buildx build --platform linux/arm/v7 --target recovery-export-armv7 \
+            --build-arg DEVICE=tolino-vision3hd --build-arg KERNEL=imx6sl -o type=local,dest=.out/recovery-set .
+      - name: logs and the pages drawn
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: recovery-armv7-logs
+          path: |
+            .out/test-recovery-armv7/*.log
+            .out/test-recovery-armv7/kit/logs
+            .out/test-recovery-armv7/kit/screen
           if-no-files-found: ignore

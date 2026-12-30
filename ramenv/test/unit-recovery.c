@@ -43,7 +43,29 @@ static int fails;
 #define CHECK(c, ...) do { if (c) printf("ok   " __VA_ARGS__); else { printf("FAIL " __VA_ARGS__); fails++; } printf("\n"); } while (0)
 
 static int rebooted = -1;
-static void fake_reboot(int target) { rebooted = target; }
+static int petted_at_reboot = -1;
+static void fake_reboot(int target)
+{
+	rebooted = target;
+	petted_at_reboot = !atomic_load(&g_wd_stop);
+	atomic_store(&g_wd_stop, 0);	/* nothing restarted: the next test's watchdog thread runs on */
+}
+
+/* a USB controller that takes 16 KiB per request at most */
+static size_t biggest;
+static ssize_t small_read(int fd, void *b, size_t n)
+{
+	if (n > 16384) { errno = EMSGSIZE; return -1; }
+	if (n > biggest) biggest = n;
+	return read(fd, b, n);
+}
+static ssize_t small_write(int fd, const void *b, size_t n)
+{
+	if (n > 16384) { errno = EMSGSIZE; return -1; }
+	if (n > biggest) biggest = n;
+	return write(fd, b, n);
+}
+static void *small_sender(void *p) { return (void *)(intptr_t)write_full(((int *)p)[1], g_buf, 200001); }
 
 static int c;	/* the client's end of the connection in use */
 static char dir[1024], logf[1100];
@@ -159,6 +181,31 @@ int main(void)
 	tool("diag", "printf 'diagnostics' > \"$1\"\n");
 	g_tools = dir;
 	g_reboot = fake_reboot;
+
+	/* transfers over a controller with a 16 KiB limit, both ways */
+	{
+		int fds[2];
+		uint8_t *got = malloc(200001);
+		uint8_t *was = g_buf;
+		g_buf = malloc(200001);
+		for (size_t i = 0; i < 200001; i++) g_buf[i] = (uint8_t)(i ^ (i >> 7));
+		if (pipe(fds)) { perror("pipe"); return 1; }
+		g_read = small_read; g_write = small_write;
+		pthread_t t;
+		void *rc = (void *)1;
+		pthread_create(&t, NULL, small_sender, fds);
+		int r = read_full(fds[0], got, 200001);
+		if (r != 1) close(fds[0]);
+		pthread_join(t, &rc);
+		CHECK(r == 1 && !rc && !memcmp(got, g_buf, 200001) && biggest == 16384,
+		      "a controller that refuses more than 16 KiB: 200001 bytes arrive whole, both ways");
+		g_read = read; g_write = write;
+		atomic_store(&g_small_chunks, 0);
+		if (r == 1) close(fds[0]);
+		close(fds[1]);
+		free(got); free(g_buf);
+		g_buf = was;
+	}
 
 	/* the wire format, pinned (the installer's client pins the same bytes) */
 	{
@@ -486,6 +533,7 @@ int main(void)
 	r = get_rsp();
 	usleep(800000); /* the answer leaves first, then the reboot */
 	CHECK(r.status == 0 && rebooted == 0, "local: REBOOT reaches the reboot hook");
+	CHECK(petted_at_reboot == 0, "a requested restart: the watchdog is no longer petted");
 	/* the start count: with a record partition that can't be opened for writing, and
 	 * with ranges armed in this start, the tool doesn't run and the restart goes on */
 	char ran[1200], body[1300];

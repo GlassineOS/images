@@ -1,0 +1,54 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recovery's screen on an i.MX EPDC (docs/recovery.md, "The screen on an i.MX
+# EPDC"), installed as /lib/glassine-recovery/screen and started by the init as the
+# screen of glassine-epdd's devices is:
+#   1. the unit's waveform into RAM, by the device's own tool
+#      (/lib/glassine-recovery/waveform, the running system's: read-only from the eMMC);
+#   2. the display driver, built into the kernel, probed again: at boot it found no
+#      waveform;
+#   3. glassine-epdc-panel (the panel) and glassine-rscreen (the client), each started
+#      again when it ends.
+# Without the waveform, the driver or its panel there is no screen, and the core, USB and
+# the console go on as they are.
+#   start           (from the init, in the background)
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+RECOVERY_IDLE=600 RECOVERY_SCREEN_STATE=''
+. /etc/glassine/ramenv.conf
+CONF=/etc/glassine/epd.conf
+EPD=/run/glassine-epd.sock
+# tests set these (a made-up /sys and /dev)
+SYS=${GLASSINE_SYS:-/sys} DEV=${GLASSINE_DEV:-/dev}
+log() { echo "<5>glassine-screen: $*" > "$DEV/kmsg"; }
+none() { log "$*: no screen"; exit 0; }
+[ -r $CONF ] || none "no $CONF"
+
+/lib/glassine-recovery/waveform || none "no waveform"
+
+# the driver: bind every EPDC it isn't bound to (a bind of a bound one fails, harmless)
+card() { [ -e "$DEV/dri/card0" ]; }
+t=0
+while ! card && [ $t -lt 20 ]; do
+	for d in "$SYS"/bus/platform/devices/*.epdc; do
+		[ -e "$d" ] && [ ! -e "$d/driver" ] && echo "${d##*/}" > "$SYS/bus/platform/drivers/mxc_epdc/bind" 2>/dev/null
+	done
+	card && break
+	sleep 1; t=$((t + 1))
+done
+card || none "the display driver doesn't start (the kernel log says why)"
+
+( n=0
+while :; do
+	/sbin/glassine-epdc-panel -c $CONF -s $EPD
+	rc=$?
+	n=$((n + 1))
+	log "glassine-epdc-panel ended (exit $rc)"
+	if [ $n -lt 5 ]; then sleep 2; else sleep 60; fi
+done ) &
+set -- --core /run/glassine-recovery.sock --epd $EPD --conf $CONF --idle "$RECOVERY_IDLE"
+[ -n "$RECOVERY_SCREEN_STATE" ] && set -- "$@" --state "$RECOVERY_SCREEN_STATE"
+while :; do
+	/bin/glassine-rscreen "$@"
+	log "glassine-rscreen ended (exit $?)"
+	sleep 2
+done

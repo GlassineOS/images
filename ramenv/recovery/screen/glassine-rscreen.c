@@ -14,8 +14,8 @@
  *   --core    the core's local socket (/run/glassine-recovery.sock)
  *   --epd     glassine-epdd's frame socket (/run/glassine-epd.sock); frames go there
  *             (glassine-epd-proto.h: the surface is a memfd sent once, FRAME per page
- *             or highlight, then DONE). No daemon: frames stay off-screen and the next
- *             one connects again
+ *             or highlight, then DONE). No daemon (it may still be starting): frames
+ *             stay off-screen, and the page is sent as soon as one answers
  *   --conf    the panel's adapter (/etc/glassine/epd.conf): panel_width, panel_height,
  *             rotation (the surface is portrait unless rotation=none) and touch (parts
  *             of the touchscreen's evdev name), read as glassine-epdd reads them
@@ -29,7 +29,8 @@
  *             face, for a shot)
  *
  * Input: the touchscreen (a tap on a button chooses it) and the power key alone (a
- * short press moves to the next button, a press held 0.8 s chooses it). Input that
+ * short press moves to the next button, a press held 0.8 s chooses it), or, on a device
+ * that has a Home key too, a press of that chooses. Input that
  * comes before a new page is on the panel (its DONE, then 0.3 s) is dropped, and so
  * is a touch or press that started then: a tap or hold can't carry from one page into
  * the next. E-ink: black on white, no animation, a page is one frame (glassine-epdd
@@ -279,6 +280,9 @@ static struct button *row(int act, int arg, const char *title, const char *sub)
 	if (nbtn == NBTN) return NULL;
 	struct button *b = &btn[nbtn++];
 	int pad = 30, w = SW - 2 * M, tw = w - 2 * pad, ttw = tw - row_reserve;
+	/* >>glassine-extra */
+	if (SH < 1700) pad = 16, tw = w - 2 * pad, ttw = tw - row_reserve;
+	/* <<glassine-extra */
 	row_reserve = 0;
 	int h = pad * 2 + wrap(F_BOLD, 0, 0, ttw, title, 0, 0) + (sub ? wrap(F_SMALL, 0, 0, tw, sub, 0, 0) + 6 : 0);
 	*b = (struct button){ M, py, w, h, act, arg, "" };
@@ -288,6 +292,9 @@ static struct button *row(int act, int arg, const char *title, const char *sub)
 	if (sub) wrap(F_SMALL, M + pad, y + 6, tw, sub, 0x30, 1);
 	ring(b->x, b->y, b->w, b->h, 20, 4, 0);
 	py += h + 24;
+	/* >>glassine-extra */
+	if (SH < 1700) py -= 8;
+	/* <<glassine-extra */
 	return b;
 }
 
@@ -562,8 +569,10 @@ static void write_state(int ready)
 
 /* the surface, or the rectangles r (n of them; 0 = all), to the panel; returns once
  * the daemon read it (DONE) or after 5 s */
+static long epd_tried;
 static void push(const struct glassine_epd_rect *r, int n)
 {
+	epd_tried = now_ms();
 	write_state(0);
 	int fresh = epd < 0;
 	if (epd_open() == 0) {
@@ -588,6 +597,19 @@ static void push(const struct glassine_epd_rect *r, int n)
 				if (d.type == GLASSINE_EPD_DONE && d.seq == seq) break;
 			}
 	} else seq++;
+}
+
+/* no panel daemon took the page shown: try again, at most once a second */
+#define EPD_RETRY_MS 1000
+static int epd_missing(void) { return epd < 0 && o_epd && *o_epd; }
+static int epd_retry(void)
+{
+	if (!epd_missing() || now_ms() - epd_tried < EPD_RETRY_MS) return 0;
+	epd_tried = now_ms();
+	if (epd_open() < 0) return 0;
+	epd_close();	/* push() connects itself and then sends the whole page */
+	push(NULL, 0);
+	return 1;
 }
 
 static void shot(const char *name)
@@ -679,6 +701,7 @@ struct ev { int kind, u, v, idx; };
 
 static int t_down, t_ignore, t_x, t_y, t_su, t_sv;	/* the touch: down, started too early, last position */
 static int k_down, k_ignore, k_long;		/* the power key */
+static int h_down, h_ignore;			/* the Home key */
 static long k_t;
 static long ready_at;			/* input counts from this time on (ms) */
 static int g_quit;
@@ -778,6 +801,12 @@ static int next_event(struct ev *e, long ms)
 		for (size_t k = 0; k < (size_t)n / sizeof *v; k++) {
 			struct input_event *x = &v[k];
 			if (!in[i].touch) {
+				if (x->type == EV_KEY && x->code == KEY_HOMEPAGE && x->value != 2) {
+					if (x->value) { h_down = 1; h_ignore = early; continue; }
+					if (h_down && !h_ignore) e->kind = IN_LONG;
+					h_down = 0;
+					continue;
+				}
 				if (x->type != EV_KEY || x->code != KEY_POWER || x->value == 2) continue;
 				if (x->value == 1) { k_down = 1; k_ignore = early; k_long = 0; k_t = now_ms(); continue; }
 				int was_short = k_down && !k_ignore && !k_long;
@@ -830,6 +859,7 @@ static void settle(void)
 	ready_at = now_ms() + SETTLE_MS;
 	if (t_down) t_ignore = 1;
 	if (k_down) k_ignore = 1;
+	if (h_down) h_ignore = 1;
 }
 
 /* shows the page drawn on the surface and waits for a button to be chosen; its index.
@@ -871,6 +901,8 @@ static int choose(void)
 					restarting = 1;
 					continue;
 				}
+				if (epd_retry()) write_state(1);
+				if (epd_missing() && t > EPD_RETRY_MS) t = EPD_RETRY_MS;
 				if (next_event(&e, t) && e.kind != IN_NONE) woke = 1;
 			}
 			if (woke) keepalive();
@@ -885,6 +917,8 @@ static int choose(void)
 			rs_say("page %s", page);
 			continue;
 		}
+		if (epd_retry()) { settle(); write_state(1); }
+		if (epd_missing() && wait > EPD_RETRY_MS) wait = EPD_RETRY_MS;
 		if (!next_event(&e, wait > 0 ? wait : 1)) continue;
 		int pick = -1;
 		if (e.kind == IN_TAP) pick = hit(e.u, e.v);
@@ -924,6 +958,9 @@ static void show(void)
 static void header(const char *title)
 {
 	py = 64;
+	/* >>glassine-extra */
+	if (SH < 1700) py = 40;	/* a shorter panel (1072x1448): tighter */
+	/* <<glassine-extra */
 	label(M, py + F_LABEL->asc, "GLASSINEOS RECOVERY", 0);
 	py += line_h(F_LABEL) + 8;
 	char id[256];
@@ -935,6 +972,9 @@ static void header(const char *title)
 	py += 24;
 	fill(M, py, SW - 2 * M, 4, 0);
 	py += 4 + 56;
+	/* >>glassine-extra */
+	if (SH < 1700) py -= 24;
+	/* <<glassine-extra */
 	if (title) {
 		py += wrap(F_TITLE, M, py, SW - 2 * M, title, 0, 1);
 		py += 24;
@@ -971,6 +1011,13 @@ static void page_restarting(const char *why, const char *to)
 
 static void kv(const char *k, const char *v)
 {
+	/* >>glassine-extra */
+	if (SH < 1700) {	/* the values further left: the lines stay one */
+		label(M + 36, py + F_BODY->asc, k, 0x30);
+		py += wrap(F_BOLD, M + 300, py, SW - 2 * M - 318, v, 0, 1);
+		return;
+	}
+	/* <<glassine-extra */
 	label(M + 36, py + F_BODY->asc, k, 0x30);
 	py += wrap(F_BOLD, M + 360, py, SW - 2 * M - 396, v, 0, 1) + 8;
 }
@@ -1162,6 +1209,9 @@ static void dep_page(int i)
 		if (*d.created) kv("CREATED", d.created);
 		if (*sz) kv("SIZE", sz);
 		py += 40;
+		/* >>glassine-extra */
+		if (SH < 1700) py -= 40;
+		/* <<glassine-extra */
 		row(A_SELECT, i, "Start this one next", "It gets 2 tries; if it does not start, the last good one starts again.");
 		if (offered("remove")) row(A_REMOVE, i, "Delete this deployment", NULL);
 		row(A_BACK, 0, "Back", NULL);
@@ -1191,6 +1241,9 @@ static int deps_page(void)
 		}
 		/* room for the rows that always come: roll back, more, back */
 		int reserve = 3 * 150, shown = 0;
+		/* >>glassine-extra */
+		if (SH < 1700) reserve = 340;	/* three a page, room for a long name */
+		/* <<glassine-extra */
 		if (off >= ndep) off = 0;
 		for (int i = off; i < ndep; i++) {
 			struct dep *d = &deps[i];
@@ -1389,6 +1442,9 @@ static void home(void)
 	h = py - y0;
 	ring(M, y0, SW - 2 * M, h, 20, 4, 0);
 	py += 40;
+	/* >>glassine-extra */
+	if (SH < 1700) py -= 16;
+	/* <<glassine-extra */
 	row(A_DEPS, 0, "Deployments", "Start another one next, roll back, delete one.");
 	row(A_RESET, 0, "Reset", "A clean system. Your home stays.");
 	row(A_DIAG, 0, "Diagnostics", "Collect what went wrong, for a computer.");
@@ -1397,6 +1453,9 @@ static void home(void)
 	if (o_idle >= 120) snprintf(t, sizeof t, "Without use, the recovery restarts into the normal start after %ld minutes.", o_idle / 60);
 	else snprintf(t, sizeof t, "Without use, the recovery restarts into the normal start after %ld seconds.", o_idle);
 	py += 8;
+	/* >>glassine-extra */
+	if (SH < 1700) t[0] = 0;	/* no room: the idle page still warns */
+	/* <<glassine-extra */
 	para(F_SMALL, t, 0x30);
 	footer(1);
 	int c = btn[choose()].act;

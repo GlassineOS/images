@@ -103,7 +103,7 @@ wait reset
 focus Full reset
 long
 wait confirm-reset-full 300
-long
+home
 wait cancelled 300
 tap Back to the start
 wait home 300

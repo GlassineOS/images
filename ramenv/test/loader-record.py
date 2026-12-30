@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""A raw boot partition with a loader record, for the start count's runs of
-qemu-recovery.sh (GlassineOS/boot docs/boot-partition.md, "The raw form").
+"""A boot partition with a loader record, for the start count's runs of
+qemu-recovery.sh and qemu-recovery-armv7.sh (GlassineOS/boot docs/boot-partition.md, "The raw form").
 
   loader-record.py make IMAGE OFFSET SIZE UNMARKED|bad   writes it into IMAGE at OFFSET
   loader-record.py check BEFORE AFTER OFFSET SIZE        AFTER is BEFORE with one new record:
         the slot that was not in use holds seq + 1 and unmarked=0, every other key and
         every other byte is as it was
+  loader-record.py slots A B UNMARKED|bad                the two slots as files (the FAT form)
+  loader-record.py slot OLD NEW                          NEW is the record after OLD, as above
   loader-record.py reboot SOCKET                         asks the recovery for the normal start
 """
 import hashlib, socket, struct, sys, time, zlib
@@ -56,6 +58,15 @@ def main():
         s = off + REC
         assert len(x) == len(y) and x[:s] == y[:s] and x[s + SLOT:] == y[s + SLOT:], 'bytes outside the spare slot changed'
         old, new = slot(x[s + SLOT:s + 2 * SLOT]), slot(y[s:s + SLOT])
+        old.update(seq='551', unmarked='0')
+        assert new == old, f'the new record: {new}'
+    elif op == 'slots':
+        bad = a[2] == 'bad'
+        for f, seq, n in ((a[0], 549, 2), (a[1], 550, a[2])):
+            with open(f, 'wb') as o:
+                o.write(b'x' * SLOT if bad else record(seq, n))
+    elif op == 'slot':
+        old, new = slot(open(a[0], 'rb').read()), slot(open(a[1], 'rb').read())
         old.update(seq='551', unmarked='0')
         assert new == old, f'the new record: {new}'
     elif op == 'reboot':

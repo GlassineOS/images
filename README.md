@@ -286,7 +286,7 @@ dtb-src → dtb → dtb-export                                         boot/dtb/
 | `kernel-export` | `modules/<release>/`, the tree a device receives as its modules subvolume |
 | `dtb-src`, `dtb` | one device's tree (`DEVICE`), from `DTB_COMMIT` (the kernel's commit unless set), so a fixed tree ships without a new kernel |
 | `dtb-export` | `boot/dtb/<device>@<sha256-16>.dtb` and its `.manifest` |
-| `kernel-<soc>recovery`, `recovery-kernel-export` | the recovery's kernel: the same source, the system kernel's configuration with nothing as a module and what the recovery needs built in, no firmware; only the recovery's boot image reads it (docs/recovery.md, "The kernel") |
+| `kernel-<soc>recovery`, `recovery-kernel-export` | the recovery's kernel: the same source, the system kernel's configuration with nothing as a module and what the recovery needs built in, no firmware; only the recovery's boot image reads it (docs/recovery.md, "The kernel"; `kernel-imx6slrecovery`: "A device without UEFI") |
 
 The release is `<KERNELVERSION>-<flavor>.<cfg6>-g<commit12>`, with `cfg6` the first six
 hex digits of sha256 over the final `.config` followed by the lines `builder=<image>@sha256:…`,
@@ -447,6 +447,11 @@ is the e-ink panel; where the device keeps another system, it can restart into t
 system's recovery. Not run on a device yet. Built only with
 `--target recovery-export`; tested by `scripts/test-recovery.sh`;
 [docs/recovery.md](docs/recovery.md).
+
+The 32-bit e-reader without UEFI (Tolino Vision 3 HD) has its own build, a kernel set for
+its loader (`--target recovery-export-armv7`, tested by `scripts/test-recovery-armv7.sh`;
+[docs/recovery.md](docs/recovery.md#a-device-without-uefi-the-imx6sl)). Not run on a
+device.
 
 ## The PC installer drive
 
