@@ -1,0 +1,35 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Whether scripts/build would pull every export of a target's kernel side, for the jobs that
+# can't compile a kernel (tolino-base in reader.yml, noteair-base in boot-qemu.yml).
+#
+#   scripts/kernel-side-ready TARGET [scripts/build's options]
+#
+# With WAIT_MINUTES=N it waits up to N minutes while kernel.yml runs on main: a push there starts
+# kernel.yml and these jobs together, and the exports are only published some minutes later.
+# With no such run left it doesn't wait. Needs gh (GH_TOKEN with actions: read) to wait.
+#
+# Exit status: 0 all published, 10 an export isn't, anything else is the preflight's own failure.
+set -u
+target=$1; shift
+end=$(( $(date +%s) + ${WAIT_MINUTES:-0} * 60 ))
+log=$(mktemp) || exit 1
+trap 'rm -f "$log"' EXIT
+while :; do
+  # Asked before the registry: a run that ends in between has published what the preflight sees.
+  # No answer counts as a run, so one failed request doesn't end the wait.
+  runs=0
+  if [ "${WAIT_MINUTES:-0}" -gt 0 ]; then
+    runs=$(gh run list --workflow kernel.yml --branch main --limit 20 --json status \
+      --jq '[.[] | select(.status != "completed")] | length') || runs=unknown
+  fi
+  "${BUILD:-scripts/build}" "$target" "$@" --preflight-only > "$log" 2>&1
+  rc=$?
+  cat "$log"
+  [ "$rc" = 0 ] || exit "$rc"
+  grep -q '^preflight: .*: build here' "$log" || exit 0
+  [ "$runs" != 0 ] || exit 10
+  [ "$(date +%s)" -lt "$end" ] || { echo "kernel-side-ready: not published after $WAIT_MINUTES minutes"; exit 10; }
+  echo "kernel-side-ready: kernel.yml is still running on main (runs: $runs), looking again in ${WAIT_STEP:-60} s"
+  sleep "${WAIT_STEP:-60}"
+done
