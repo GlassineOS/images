@@ -87,7 +87,10 @@ jobs:
   # published (dry run, throwaway key). As noteair-base in boot-qemu.yml.
   tolino-base:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 150
+    timeout-minutes: 210
+    permissions:
+      contents: read
+      actions: read   # whether kernel.yml still runs (scripts/kernel-side-ready)
     outputs:
       publish: ${{ steps.chan.outputs.publish }}
     steps:
@@ -110,26 +113,30 @@ jobs:
       # A kernel-side export that isn't published under its key yet (a pull request that changes
       # the kernel's inputs: kernel.yml publishes after the merge) can't be built here, a kernel
       # compile being far beyond this job: on a pull request the job says so and stops (nothing
-      # is tested, nothing can be published from a pull request); on main it fails, and a re-run
-      # after kernel.yml published passes.
+      # is tested, nothing can be published from a pull request). On main it waits while kernel.yml
+      # runs, and fails when that ended without publishing them.
       - name: the Tolino's base is built (the kernel side pulled from the registry)
         id: build
         env:
           PARENT: ${{ steps.parent.outputs.parent }}
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          WAIT_MINUTES: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 60 || 0 }}
         run: |
           set -o pipefail
           if [ -n "$PARENT" ]; then set -- --parent "$PARENT"; else set -- --no-parent; fi
-          scripts/build tolino-vision3hd --artifacts "$RUNNER_TEMP/artifacts" "$@" --preflight-only | tee "$RUNNER_TEMP/preflight.log"
-          if grep -q '^preflight: .*: build here' "$RUNNER_TEMP/preflight.log"; then
+          rc=0
+          scripts/kernel-side-ready tolino-vision3hd --artifacts "$RUNNER_TEMP/artifacts" "$@" || rc=$?
+          if [ "$rc" = 10 ]; then
             if [ "$EVENT" = pull_request ]; then
               echo "::warning::the Tolino's base was NOT built: an export of its kernel side is not published under its key yet (kernel.yml publishes it after the merge); this job tests nothing on this pull request"
               echo "built=no" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "::error::an export of the Tolino's kernel side is not published under its key: kernel.yml has to publish it first (a kernel is not compiled here); re-run this job afterwards"
+            echo "::error::an export of the Tolino's kernel side is not published under its key: see the kernel workflow on main (a kernel is not compiled here); re-run this job once it published"
             exit 1
           fi
+          [ "$rc" = 0 ] || exit "$rc"
           scripts/build tolino-vision3hd --artifacts "$RUNNER_TEMP/artifacts" "$@"
           echo "built=yes" >> "$GITHUB_OUTPUT"
       - name: the channel with this base (dry run, throwaway key)
