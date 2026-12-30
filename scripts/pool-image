@@ -68,6 +68,11 @@ release.json (release_format 1):
                    loader partition's size
   partition-layout the target's pin (LAYOUT_URL, LAYOUT_SHA256): kind gpt-recipe,
                    min_partition_bytes = its size
+  loader-partition for a target whose board.conf says BOOT_FORM=raw (its parent boot
+                   loader starts the GlassineOS loader from a raw partition): that
+                   partition's first contents, made by scripts/loader-partition.sh from
+                   the base's loader: kind raw-image, LOADER_PART_SIZE (release.conf)
+                   bytes, also its min_partition_bytes
   recovery         with --recovery: kind raw-image, min_partition_bytes = its size
 A target without a boot image (its target file's exports= has no boot-export: a PC,
 GlassineOS/boot docs/boot-partition.md) gets the parts of a kernel set instead of the
@@ -522,6 +527,13 @@ def main(argv):
     if any(o[opt] for _, _, opt in PINNED) and not os.path.isfile(conf):
         raise Fail(f'{conf}: no pins, so --boot-loader / --layout can\'t be checked')
     abl_part = shell_conf(conf, 'BOOT_LOADER_PART_SIZE')
+    # a raw boot partition: its first contents are part of the release
+    raw_board = os.path.join(repo, 'targets', target, 'board.conf')
+    loader_part = None
+    if not pc and shell_conf(raw_board, 'BOOT_FORM') == 'raw':
+        loader_part = shell_conf(conf, 'LOADER_PART_SIZE')
+        if not loader_part or not loader_part.isdigit():
+            raise Fail(f'{conf}: no LOADER_PART_SIZE, and {raw_board} says BOOT_FORM=raw')
 
     why = [w for w in m.get('trial_reasons', '').split() if w] if m.get('trial') == 'yes' else []
     out = os.path.abspath(o['out'] or os.path.join(adir, target, 'releases', bid))
@@ -592,6 +604,7 @@ def main(argv):
                '-e', f'HOST_UID={os.getuid()}', '-e', f'HOST_GID={os.getgid()}',
                '-v', f'{adir}:/a:ro', '-v', f'{boot_dir}:/b:ro', '-v', f'{os.path.join(stage, "o")}:/o',
                '-v', f'{HERE}:/s:ro',
+               *(['-e', f'LOADERPART={loader_part}', '-v', f'{raw_board}:/board.conf:ro'] if loader_part else []),
                os.environ.get('MATERIALIZE_IMAGE', 'alpine:3.24'), 'sh', '/s/pool-image-container.sh']
         rc = subprocess.run(cmd).returncode
         if rc != 0:
@@ -649,6 +662,12 @@ def main(argv):
                 arts[role] = entry(os.path.join(stage, rel_), rel_, 'raw-image', int(abl_part), url=url)
             else:
                 arts[role] = entry(os.path.join(stage, rel_), rel_, 'gpt-recipe', os.path.getsize(path), url=url)
+        if loader_part:
+            l_rel = 'loader-partition/glassine-boot.img'
+            os.makedirs(os.path.join(stage, 'loader-partition'))
+            os.rename(os.path.join(stage, 'o', 'loader-partition.img'), os.path.join(stage, l_rel))
+            arts['loader-partition'] = entry(os.path.join(stage, l_rel), l_rel, 'raw-image', int(loader_part),
+                                             base=base, layout_boot_commit=boot_commit)
         if recovery:
             name = f'{recovery[0]}.img' if recovery[0] else os.path.basename(recovery[1])
             c_rel = f'recovery/{name}'
