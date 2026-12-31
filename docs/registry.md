@@ -162,7 +162,7 @@ in.<export>=<key>            ... sorted by export
   firmware's checksums and names and the kernel's repository: the kernel. The
   device-tree commit, `targets/<device>/target`, `scripts/kernel.sh`, the builder's
   digest and the device: the device tree. The boot commit, `stages/alpine/`,
-  `stages/initramfs/`, `scripts/apk-stage.sh`, `scripts/initramfs.sh`, the repository key
+  `stages/initramfs/`, `scripts/apk-stage.sh`, `scripts/initramfs.sh`, the repository keys
   in `keys/`, the base image (`ALPINE`) and the platform: the initramfs.
   `scripts/bootimg.sh`, `targets/<device>/board.conf`, the device and the three other
   keys: the boot image. `scripts/git-fetch.sh` feeds all four. `scripts/test-registry.sh`

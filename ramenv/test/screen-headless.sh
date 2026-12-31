@@ -23,7 +23,7 @@ EPD_CONF=${EPD_CONF:-} GOLD=${GOLD:-/src/test/screen} INC='' epdd=glassine-epdd-
 [ -z "$EPD_CONF" ] || INC=-I/src/epdc/include epdd=''
 
 trap '[ -z "${OWNER:-}" ] || chown -R "$OWNER" /out/screen /out/epd-sink /out/screen-drive 2>/dev/null || :' EXIT
-cp /keys/glassine-20261015.rsa.pub /etc/apk/keys/
+cp /keys/*.rsa.pub /etc/apk/keys/
 echo https://pkgs.glassine.org/alpine/v3.24/glassine >> /etc/apk/repositories
 apk add -q gcc musl-dev linux-headers freetype-dev pkgconf python3 glassine-shell-fonts $epdd >/dev/null
 fails=0

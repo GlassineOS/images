@@ -498,6 +498,20 @@ reads it, `scripts/channel-publish` publishes it, `scripts/test-channel-publish.
 | key | minisign, no password; the private half is the secret `CHANNEL_MINISIGN_KEY` of the protected environment `channel` (a reviewer approves each run; only `main` may use it). Public halves: `stages/glassine-base/rootfs/usr/share/glassine/keys/channel/<keyid>.pub`, in every base at `/usr/share/glassine/keys/channel/` (several allowed: a new key is added one release before the old one stops signing). The current key id is `890132DB5D1D5B83` |
 | target file | every base has `/usr/share/glassine/target`, one line, the `DEVICE` it was built for (`uefi-pc`, `onyx-noteair`): the device reads its channel's name from it |
 
+**The channel key** is the one everything else leans on: a base brings the package keys with
+it, so a stolen or lost package key is replaced through the channel (GlassineOS/packages,
+README "Signing key"; `keys/` here is what the build trusts, and `scripts/rotate-key` there
+changes it). Nothing stands behind the channel key itself, so there should be a spare that devices trust before it is needed.
+`scripts/channel-spare-key FILE` makes one: the private half stays offline, the public half
+is committed and reaches devices with the next base. When the key in use is lost or stolen:
+
+1. Put the spare into `CHANNEL_MINISIGN_KEY`. The secret takes a key without a password, so
+   remove it from a copy first (`minisign -C -W -s COPY`), and delete the copy after.
+2. Publish a base with the old `.pub` still in the tree: the job checks the live channel, which
+   the old key signed, with the keys in the tree, and signs the new one with the spare.
+3. Then delete the old `.pub`, add the public half of the next spare, and publish again. A
+   device stops trusting the old key when it runs that base, not before.
+
 **Publication** (boot-qemu on `main`; the same two scripts for every target, each target its
 own gate: `uefi-pc` after its PC release was tested and published, `onyx-noteair` as below):
 
