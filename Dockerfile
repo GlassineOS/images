@@ -45,11 +45,11 @@ ARG KERNEL_BUILD_DIGEST=sha256:ff546bc6cc2071c50738a8881c88997645e10b4e11019eebc
 ARG LINUX=https://github.com/GlassineOS/linux
 # Each git input's commit has the branch it follows on the line above it, as
 # "# branch: <name>" (the pins, read by scripts/glassine_pins.py).
-# branch: glassine/sdm660-7.3.y
-ARG LINUX_SDM660=a490cb55a8ad8c18256777794eb48e8b469c0285
+# branch: glassine/sdm660-7.4
+ARG LINUX_SDM660=534ae65b352539dfa33cb449acfd52ddddcefc2f
 # the commit device trees build from: a fixed tree ships without a new kernel
-# branch: glassine/sdm660-7.3.y
-ARG DTB_COMMIT=a490cb55a8ad8c18256777794eb48e8b469c0285
+# branch: glassine/sdm660-7.4
+ARG DTB_COMMIT=534ae65b352539dfa33cb449acfd52ddddcefc2f
 ARG KERNEL=sdm660
 # The 32-bit ARM kernel of kernel-imx6sl, and its device trees (no tree commit of their
 # own yet)
