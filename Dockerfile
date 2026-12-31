@@ -336,7 +336,8 @@ COPY --from=dtb-armv7 /out/ /
 # both from here on and moves them along on an Alpine release change).
 FROM ${ALPINE} AS alpine
 ARG LOCK=check
-COPY keys/glassine-20261015.rsa.pub /etc/apk/keys/
+# the whole folder: two keys while one takes over from the other (docs/artifacts.md)
+COPY keys/ /etc/apk/keys/
 RUN echo https://pkgs.glassine.org/alpine/v3.24/glassine >> /etc/apk/repositories
 RUN --mount=type=bind,source=stages/alpine,target=/run/stage \
     --mount=type=bind,source=scripts/apk-stage.sh,target=/run/apk-stage.sh \

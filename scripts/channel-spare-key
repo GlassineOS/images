@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# A spare for the key that signs the update channels (docs/artifacts.md, "The channel key").
+# For the person who holds the keys, never for an agent or CI. Makes a minisign key pair:
+# the private half goes to FILE, protected by a password minisign asks for, to be kept
+# offline; the public half goes into every base, so devices accept the spare from the next
+# system update on. It signs nothing until it is needed.
+#   scripts/channel-spare-key FILE     FILE: outside this checkout
+set -eu
+[ $# = 1 ] || { sed -n 's/^#   //p' "$0" >&2; exit 2; }
+f=$1
+P=$(cd "$(dirname "$0")/.." && pwd)
+D=$P/stages/glassine-base/rootfs/usr/share/glassine/keys/channel
+command -v minisign > /dev/null || { echo "$0: needs minisign" >&2; exit 1; }
+[ ! -e "$f" ] || { echo "$0: $f is there already" >&2; exit 1; }
+d=$(cd "$(dirname "$f")" && pwd)
+case "$d/" in "$P"/*) echo "$0: $f is in this checkout, a private key doesn't belong here" >&2; exit 1 ;; esac
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+umask 077
+minisign -G -p "$t/pub" -s "$f"
+# the public file's first line ends in the key id
+id=$(sed -n '1s/.* \([0-9A-F]\{8,16\}\)$/\1/p' "$t/pub")
+[ -n "$id" ] || { echo "$0: no key id in the public key" >&2; exit 1; }
+install -m644 "$t/pub" "$D/$id.pub"
+echo "$D/$id.pub: commit it. Keep $f and its password offline, in different places."
