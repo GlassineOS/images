@@ -18,6 +18,7 @@ ok "a private key inside the checkout: refused" "! spare $T/tree/spare.key && [ 
 ok "makes a spare" "spare $T/off/spare.key"
 ok "the private half is only its owner's" "[ \"\$(stat -c %a $T/off/spare.key)\" = 600 ]"
 ok "one more public key, readable, named by its id" "[ \"\$(ls $T/tree/$D | wc -l)\" = $((n + 1)) ] && for f in $T/tree/$D/*.pub; do head -n 1 \$f | grep -q \"\$(basename \$f .pub)\$\" && [ \"\$(stat -c %a \$f)\" = 644 ] || exit 1; done"
+ok "an Ed25519 key, the only kind the devices' minisign knows" "for f in $T/tree/$D/*.pub; do sed -n 2p \$f | grep -q '^RW' || exit 1; done"
 ok "again: the private key is not overwritten" "! spare $T/off/spare.key"
 echo '{}' > "$T/c"; cp "$T/off/spare.key" "$T/copy"
 ok "the password comes off a copy, as docs/artifacts.md says" "printf 'pw\n' | minisign -C -W -s $T/copy > $T/o 2>&1"
