@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# A built-in mobile modem (USB class 02, subclass 0e: MBIM) sleeps on its bus while
+# nothing uses it. The kernel keeps such devices awake by default; on a fanless tablet
+# without a program for its modem that cost about 0.2 W, all of it heat in the case.
+# A program that opens the modem wakes it.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="02", ATTR{bInterfaceSubClass}=="0e", ATTR{../power/control}="auto"

@@ -1,0 +1,93 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# glassine-ddr: the power mode of a PC. The name is the shared one (GlassineOS/shell's
+# glassine-settings-root calls it on every device); a PC has no memory vote, so here the
+# mode sets how much power the processor may draw and what it prefers:
+#
+#   performance  the firmware's own limits, as found at this start
+#   balanced     a small processor (rated 9 W or less: the kind used without a fan) whose
+#                firmware allows much more than its rating: 1.4 times the rating for long,
+#                2 times for short bursts. Every other processor: the firmware's limits
+#   saver        the rating for long, 1.4 times for short bursts, and the processor
+#                prefers saving power
+#
+# Measured on a fanless 5 W tablet whose firmware allows 15 W for long: under full load
+# and a light game, 14 to 15 W and 84 to 93 degrees in performance, 7 W and 75 degrees in
+# balanced after the half minute the processor averages over; the display went from 60 to
+# about 50 updates a second. The game alone kept 58 to 59 in balanced and in saver. A
+# limit is never set above the firmware's.
+# Without a power limit the kernel can set, a mode is the processor's preference alone.
+#
+#   glassine-ddr            apply the saved mode (/etc/glassine/ddr; missing or unknown =
+#                           balanced)
+#   glassine-ddr LEVEL      save LEVEL and apply it
+#   glassine-ddr epdd-opts  the panel daemon's options: none on a PC
+#
+# /run/glassine-power-mode: "processor LEVEL" once applied; Settings offers the modes
+# where it exists. /run/glassine-power-limits: the firmware's values, kept before the
+# first change of this start.
+RAPL=${GLASSINE_RAPL:-/sys/class/powercap/intel-rapl:0}
+CPUS=${GLASSINE_CPUS:-/sys/devices/system/cpu}
+SAVED=${GLASSINE_DDR_SAVED:-/etc/glassine/ddr}
+RUN=${GLASSINE_POWER_RUN:-/run}
+SMALL=9000000
+
+num() { case $1 in '' | *[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
+get() { num "$(cat "$RAPL/$1" 2>/dev/null)"; }
+low() { if [ "$1" -lt "$2" ]; then echo "$1"; else echo "$2"; fi; }
+
+lvl=
+case "${1:-}" in
+	epdd-opts) exit 0 ;;
+	'') [ -r "$SAVED" ] && read -r lvl _ < "$SAVED" ;;
+	performance | balanced | saver) lvl=$1; mkdir -p "${SAVED%/*}" && echo "$lvl" > "$SAVED" || exit 1 ;;
+	*) echo "usage: $0 [performance|balanced|saver|epdd-opts]" >&2; exit 2 ;;
+esac
+case $lvl in performance | balanced | saver) ;; *) lvl=balanced ;; esac
+
+limits=no
+[ "$(cat "$RAPL/constraint_0_name" 2>/dev/null)" = long_term ] &&
+	[ "$(cat "$RAPL/constraint_1_name" 2>/dev/null)" = short_term ] &&
+	[ "$(get constraint_0_power_limit_uw)" -gt 0 ] && limits=yes
+epp=$(cat "$CPUS/cpu0/cpufreq/energy_performance_preference" 2>/dev/null)
+[ $limits = yes ] || [ -n "$epp" ] || { echo "glassine-ddr: this processor has no power mode" >&2; exit 1; }
+
+keep=$RUN/glassine-power-limits
+if [ ! -s "$keep" ]; then
+	echo "$(get constraint_0_power_limit_uw) $(get constraint_1_power_limit_uw) ${epp:--}" > "$keep.new" && mv "$keep.new" "$keep" || exit 1
+fi
+read -r long short pref < "$keep"
+fail=0
+
+if [ $limits = yes ]; then
+	l=$long s=$short
+	rated=$(get constraint_0_max_power_uw)
+	if [ "$rated" -gt 0 ]; then
+		more=$((rated / 10 * 14))
+		case $lvl in
+			balanced) if [ "$rated" -le $SMALL ] && [ "$long" -gt "$more" ]; then l=$more s=$((rated * 2)); fi ;;
+			saver) if [ "$long" -gt "$rated" ]; then l=$rated s=$more; fi ;;
+		esac
+	fi
+	l=$(low "$l" "$long")
+	[ "$short" -gt 0 ] && s=$(low "$s" "$short")
+	echo "$l" > "$RAPL/constraint_0_power_limit_uw" 2>/dev/null
+	[ "$short" -gt 0 ] && echo "$s" > "$RAPL/constraint_1_power_limit_uw" 2>/dev/null
+	# a firmware that locks its limits takes the write and keeps its own
+	got=$(get constraint_0_power_limit_uw)
+	if [ $((got > l ? got - l : l - got)) -gt 500000 ]; then
+		echo "glassine-ddr: the firmware keeps its power limit ($got uW, wanted $l)" >&2
+		fail=1
+	fi
+fi
+if [ "$pref" != - ]; then
+	[ "$lvl" = saver ] && pref=power
+	for f in "$CPUS"/cpu[0-9]*/cpufreq/energy_performance_preference; do
+		[ -e "$f" ] || continue
+		echo "$pref" > "$f" 2>/dev/null || fail=1
+	done
+fi
+[ $fail = 0 ] || [ -n "$epp" ] || exit 1
+echo "processor $lvl" > "$RUN/glassine-power-mode"
+chmod 644 "$RUN/glassine-power-mode"
+echo "$lvl"
