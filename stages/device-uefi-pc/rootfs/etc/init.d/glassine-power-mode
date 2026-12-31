@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The saved power mode (Settings > Power & sleep) at every start: the firmware puts its
+# own power limits back. It never fails the boot.
+
+description="Apply the saved power mode"
+
+depend() {
+	after udev-settle modules
+	before glassine-session
+}
+
+start() {
+	ebegin "Applying the power mode"
+	/usr/sbin/glassine-ddr >/dev/null
+	eend 0
+}

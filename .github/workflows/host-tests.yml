@@ -31,6 +31,8 @@ on:
       - scripts/pool-image-container.sh
       - scripts/test-pool-image.sh
       - scripts/test-registry.sh
+      - scripts/test-pc-power-mode.sh
+      - stages/device-uefi-pc/rootfs/usr/sbin/glassine-ddr
       - scripts/glassine_registry.py
       - scripts/registry
       - scripts/git-fetch.sh
@@ -75,6 +77,8 @@ on:
       - scripts/pool-image-container.sh
       - scripts/test-pool-image.sh
       - scripts/test-registry.sh
+      - scripts/test-pc-power-mode.sh
+      - stages/device-uefi-pc/rootfs/usr/sbin/glassine-ddr
       - scripts/glassine_registry.py
       - scripts/registry
       - scripts/git-fetch.sh
@@ -121,6 +125,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: sh scripts/test-registry.sh
+  pc-power-mode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh scripts/test-pc-power-mode.sh
   materialize:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
