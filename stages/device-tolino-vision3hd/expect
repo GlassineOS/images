@@ -5,13 +5,12 @@
 /etc/glassine/deploy.conf SYSTEM_DEV=PARTUUID=474c5352-03
 /etc/glassine/deploy.conf USERDATA_DEV=PARTUUID=474c5352-04
 /etc/glassine/deploy.conf KEEP_UPDATES=1
-# hibernation on (FR-020): the size is the default, the panel keeps its picture
+# hibernation on (FR-020): the size is the default
 /etc/glassine/deploy.conf HIBERNATE_SIZE_MB=
-/etc/glassine/deploy.conf HIBERNATE_PICTURE=leave
 /etc/glassine-bootimg/board.conf ROOT_PART=PARTUUID=474c5352-03
 /etc/glassine-bootimg/board.conf USERDATA_PART=PARTUUID=474c5352-04
 /etc/glassine-bootimg/board.conf ROOT_LAYOUT=deployments
-/etc/glassine-bootimg/board.conf HANDOFF=bootpart-test
+/etc/glassine-bootimg/board.conf HANDOFF=uefi
 /etc/glassine-bootimg/board.conf WRITE_MIN_SECTOR=38912
 # the panel is the panel daemon's (no panel=kernel), turned by it; sway turns nothing
 /etc/glassine/display.conf kind=epd

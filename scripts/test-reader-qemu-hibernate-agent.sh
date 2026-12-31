@@ -30,6 +30,15 @@ run() {
 	res $rc "$name"
 	[ $rc = 0 ] || end poweroff
 }
+# settled: the start check has ended. It holds the state lock while it writes, or looks for,
+# the loader's healthy mark, and a command of this test in that moment is refused as busy
+settled() {
+	n=0
+	while { [ ! -e /run/glassine/healthy ] || pgrep -f /glassine-deploy-accept > /dev/null; } && [ $n -lt 300 ]; do
+		sleep 1; n=$((n + 1))
+	done
+	[ $n -lt 300 ]; res $? "the start check has ended"
+}
 # the deployment accepted and the swap file made (both happen by themselves)
 ready() {
 	n=0
@@ -38,6 +47,7 @@ ready() {
 		[ $n -lt 900 ] || break
 	done
 	[ "$(st current)" = "$booted" ]; res $? "$booted is accepted"
+	settled
 	run "glassine-hibernate check: ready" glassine-hibernate check
 }
 # files: what was written and synced before the first hibernate, and the marker's log
@@ -125,8 +135,8 @@ first)
 	echo "$booted" > $Q/first
 	# what this device's configuration and packages have to bring
 	. /etc/glassine/deploy.conf
-	[ "${HIBERNATE_SIZE_MB:-}" != 0 ] && [ "${HIBERNATE_PICTURE:-yes}" = leave ]
-	res $? "deploy.conf: hibernation on, the screen stays"
+	[ "${HIBERNATE_SIZE_MB:-}" != 0 ] && [ "${HIBERNATE_PICTURE:-yes}" = yes ]
+	res $? "deploy.conf: hibernation on, with the session's picture"
 	rc-update show default | grep -q glassine-hibernate-setup; res $? "glassine-hibernate-setup is in the default runlevel"
 	for t in debugfs dumpe2fs filefrag mkswap; do
 		command -v $t > /dev/null; res $? "the system has $t"

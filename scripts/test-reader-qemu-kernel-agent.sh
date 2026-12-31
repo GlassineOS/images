@@ -96,6 +96,12 @@ reboot_test() {
 	run "reboot-test" glassine-bootimg reboot-test
 	sleep 600
 }
+# the emulator has no loader of ours: the switch between two partitions, which a boot image
+# without the loader uses, is what runs here. The loader's own hand-off is tested where it is
+# made (GlassineOS/boot test/bootpart and test/bootarea, GlassineOS/loader)
+sed -e 's/^HANDOFF=.*/HANDOFF=bootpart-test/' -e '/^BOOT_PART=/d' -e '/^BOOT_OFFSET=/d' \
+	/etc/glassine-bootimg/board.conf > /run/qtest-board.conf
+mount --bind /run/qtest-board.conf /etc/glassine-bootimg/board.conf; res $? "the two-partition hand-off is set"
 booted=$(cat /run/glassine/booted)
 phase=$(cat $Q/phase 2>/dev/null || echo 1)
 say "kernel agent: phase $phase, booted $booted, image $(img)"

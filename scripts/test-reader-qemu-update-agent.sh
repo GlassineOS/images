@@ -23,10 +23,20 @@ run() {
 	res $rc "$name"
 	[ $rc = 0 ] || end poweroff
 }
+# settled: the start check has ended. It holds the state lock while it writes, or looks for,
+# the loader's healthy mark, and a command of this test in that moment is refused as busy
+settled() {
+	n=0
+	while { [ ! -e /run/glassine/healthy ] || pgrep -f /glassine-deploy-accept > /dev/null; } && [ $n -lt 300 ]; do
+		sleep 1; n=$((n + 1))
+	done
+	[ $n -lt 300 ]; res $? "the start check has ended"
+}
 accepted() {
 	n=0
 	while [ "$(st current)" != "$booted" ] && [ $n -lt 600 ]; do sleep 5; n=$((n + 5)); done
 	[ "$(st current)" = "$booted" ]; res $? "$booted accepted"
+	settled
 }
 kept() {
 	grep -q '^qtestperson:x:4321:' /etc/passwd && grep -q '^qtestperson:' /etc/shadow; res $? "$1: the account is there"
