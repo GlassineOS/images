@@ -2,25 +2,40 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # glassine-powerd's sleep hook on a PC (sleep_hook in powerd-hardware.conf):
 #   glassine-pc-sleep sleep|hibernate|wake
+# It takes two drivers off their devices for the sleep, and puts them back:
 #
-# A tablet's keyboard cover (USB 045E:09B5) doesn't answer the touchpad driver's last
-# request before a suspend. The kernel waits 10 s for it, and the suspend often fails
-# then. Measured: 10.3 s to fall asleep, 0.35 s with the driver taken off the touchpad
-# first. Keys and the cover's switch are other devices and go on working.
-DRV=${GLASSINE_HID_DRIVER:-/sys/bus/hid/drivers/hid-multitouch}
+# - A tablet's keyboard cover (USB 045E:09B5) doesn't answer the touchpad driver's last
+#   request before a suspend. The kernel waits 10 s for it, and the suspend often fails
+#   then. Measured: 10.3 s to fall asleep, 0.35 s without the driver. Keys and the cover's
+#   switch are other devices and go on working.
+# - An empty Realtek PCIe card reader, woken for the suspend, reports a card change, and
+#   the kernel then stays awake for 5 s: the first attempt is refused. Measured from the
+#   power key: 7.7 s to fall asleep, 2.4 s without the driver. With a card in it, it is
+#   left alone: its file systems are in use. A card put in meanwhile is found on waking.
+HID=${GLASSINE_HID_DRIVER:-/sys/bus/hid/drivers/hid-multitouch}
+MMC=${GLASSINE_MMC_DRIVER:-/sys/bus/platform/drivers/rtsx_pci_sdmmc}
 OFF=${GLASSINE_RUN:-/run}/glassine-pc-sleep.off
+
+# off DEVICE: its driver's directory holds it
+off() {
+	echo "$1" >> "$OFF"
+	echo "${1##*/}" > "${1%/*}/unbind"
+}
+# has_card READER: a card is a device below the host (mmc0/mmc0:aaaa)
+has_card() {
+	for c in "$1"/mmc_host/mmc*/mmc*:*; do [ -e "$c" ] && return 0; done
+	return 1
+}
+
 case ${1:-} in
 	sleep | hibernate)
-		for d in "$DRV"/0003:045E:09B5.*; do
-			[ -e "$d" ] || continue
-			echo "${d##*/}" >> "$OFF"
-			echo "${d##*/}" > "$DRV/unbind"
-		done ;;
+		for d in "$HID"/0003:045E:09B5.*; do [ ! -e "$d" ] || off "$d"; done
+		for d in "$MMC"/rtsx_pci_sdmmc.*; do [ ! -e "$d" ] || has_card "$d" || off "$d"; done ;;
 	wake)
 		[ -e "$OFF" ] || exit 0
 		# a cover taken off meanwhile is gone: its bind fails, and a new one has its driver
-		while read -r id; do
-			[ -e "$DRV/$id" ] || echo "$id" > "$DRV/bind"
+		while read -r d; do
+			[ -e "$d" ] || echo "${d##*/}" > "${d%/*}/bind"
 		done < "$OFF" 2>/dev/null
 		rm -f "$OFF" ;;
 	*) echo "usage: $0 sleep|hibernate|wake" >&2; exit 2 ;;
