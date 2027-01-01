@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# glassine-hibernate's device step (pre | post resumed | post failed): the firmware starts
+# with its own power limits, so a resumed session sets its power mode again
+if [ "${1:-} ${2:-}" = "post resumed" ]; then "${GLASSINE_DDR:-/usr/sbin/glassine-ddr}" > /dev/null || :; fi
+exit 0

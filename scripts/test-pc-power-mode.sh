@@ -44,4 +44,9 @@ sh "$T" saver >/dev/null; ok "no power limits: the preference" "$(cat "$D/cpu/cp
 rm -rf "$D/cpu" "$D/run"/*
 sh "$T" saver 2>/dev/null >&2; ok "neither: refused" $? 1
 [ -e "$D/run/glassine-power-mode" ]; ok "neither: no modes offered" $? 1
+H=${T%/usr/sbin/glassine-ddr}/etc/glassine/hibernate.d/50-power-mode
+printf '#!/bin/sh\necho set >> "%s/calls"\n' "$D" > "$D/ddr"; chmod 755 "$D/ddr"
+for a in pre "post failed"; do GLASSINE_DDR="$D/ddr" sh "$H" $a; done
+[ -e "$D/calls" ]; ok "a hibernation that didn't happen: nothing to set" $? 1
+GLASSINE_DDR="$D/ddr" sh "$H" post resumed; ok "after a hibernation the mode is set again" "$(cat "$D/calls")" set
 exit $bad
