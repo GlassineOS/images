@@ -15,6 +15,8 @@ kmod
 # the installer, set at every start by glassine-settings (rootfs/), and in the
 # installer drive's session
 kbd-bkeymaps
+# sleep by the power key, the cover and idle (rootfs/usr/share/glassine/powerd-hardware.conf)
+glassine-powerd
 # the planner (GlassineOS/planner), the assistant (its service, client, app and engine; the
 # model is a package of its own and not here: without one the assistant says so)
 glassine-planner
