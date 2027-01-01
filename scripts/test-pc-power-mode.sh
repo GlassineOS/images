@@ -4,7 +4,7 @@
 set -u
 T=$(cd "$(dirname "$0")/.." && pwd)/stages/device-uefi-pc/rootfs/usr/sbin/glassine-ddr
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
-export GLASSINE_RAPL="$D/rapl" GLASSINE_CPUS="$D/cpu" GLASSINE_DDR_SAVED="$D/etc/ddr" GLASSINE_POWER_RUN="$D/run"
+export GLASSINE_RAPL="$D/rapl" GLASSINE_CPUS="$D/cpu" GLASSINE_DDR_SAVED="$D/etc/ddr" GLASSINE_POWER_RUN="$D/run" GLASSINE_NMI_WATCHDOG="$D/nmi"
 bad=0
 ok() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; bad=1; fi; }
 # pc RATED LONG SHORT: a fresh start of a PC with these firmware values (uW)
@@ -21,6 +21,8 @@ pc 5000000 15000000 24000000
 sh "$T" >/dev/null; ok "fanless, nothing saved: balanced" "$(now)" "7000000 10000000 balance_performance"
 ok "it says what it applied" "$(cat "$D/run/glassine-power-mode")" "processor balanced"
 [ -e "$D/etc/ddr" ]; ok "nothing saved by applying" $? 1
+echo 1 > "$D/nmi"; sh "$T" >/dev/null; ok "the lockup detector is off" "$(cat "$D/nmi")" 0
+err=$(GLASSINE_NMI_WATCHDOG=/dev/full sh "$T" 2>&1 >/dev/null); ok "a kernel that refuses that: no failure" "$? $err" "0 "
 sh "$T" saver >/dev/null; ok "saver" "$(now)" "5000000 7000000 power"
 sh "$T" performance >/dev/null; ok "performance: the firmware's own again" "$(now)" "15000000 24000000 balance_performance"
 ok "saved" "$(cat "$D/etc/ddr")" performance

@@ -30,6 +30,7 @@ RAPL=${GLASSINE_RAPL:-/sys/class/powercap/intel-rapl:0}
 CPUS=${GLASSINE_CPUS:-/sys/devices/system/cpu}
 SAVED=${GLASSINE_DDR_SAVED:-/etc/glassine/ddr}
 RUN=${GLASSINE_POWER_RUN:-/run}
+NMI=${GLASSINE_NMI_WATCHDOG:-/proc/sys/kernel/nmi_watchdog}
 SMALL=9000000
 
 num() { case $1 in '' | *[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
@@ -44,6 +45,12 @@ case "${1:-}" in
 	*) echo "usage: $0 [performance|balanced|saver|epdd-opts]" >&2; exit 2 ;;
 esac
 case $lvl in performance | balanced | saver) ;; *) lvl=balanced ;; esac
+
+# In every mode: the kernel's hard-lockup detector off. It keeps a performance counter
+# running on every processor, about 0.08 W of 2.2 W on the tablet, and only reports kernel
+# bugs. Here and not in sysctl.d: a machine without such counters (a virtual one) refuses
+# the value, and the sysctl service would count as failed.
+[ ! -e "$NMI" ] || echo 0 2>/dev/null > "$NMI" || :
 
 limits=no
 [ "$(cat "$RAPL/constraint_0_name" 2>/dev/null)" = long_term ] &&

@@ -15,3 +15,6 @@
 /etc/glassine/display.conf kind=drm
 # the handwriting model the desktop reads with (stages/desktop)
 /etc/glassine/handwriting.conf models=/usr/share/glassine/handwriting-model-10
+# glassine-zram sets vm.swappiness itself, and a PC keeps the swap in RAM
+/etc/glassine/zram SWAPPINESS=60
+/etc/glassine/zram WB_SIZE_MB=0
