@@ -1,0 +1,12 @@
+#!/bin/sh
+# acpid: the power button. On a PC with a battery it is glassine-powerd's (sleep, or what
+# Settings says); otherwise, and while glassine-powerd isn't running, it shuts down.
+# $GLASSINE_POWER_SUPPLY: another directory (tests)
+if pidof glassine-powerd >/dev/null; then
+	for s in "${GLASSINE_POWER_SUPPLY:-/sys/class/power_supply}"/*; do
+		[ "$(cat "$s/type" 2>/dev/null)" = Battery ] || continue
+		# a pen's or a mouse's battery
+		[ "$(cat "$s/scope" 2>/dev/null)" = Device ] || exit 0
+	done
+fi
+poweroff

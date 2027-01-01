@@ -32,6 +32,7 @@ on:
       - scripts/test-pool-image.sh
       - scripts/test-registry.sh
       - scripts/test-pc-power-mode.sh
+      - scripts/test-pc-power-key.sh
       - stages/device-uefi-pc/rootfs/usr/sbin/glassine-ddr
       - scripts/glassine_registry.py
       - scripts/registry
@@ -78,6 +79,7 @@ on:
       - scripts/test-pool-image.sh
       - scripts/test-registry.sh
       - scripts/test-pc-power-mode.sh
+      - scripts/test-pc-power-key.sh
       - stages/device-uefi-pc/rootfs/usr/sbin/glassine-ddr
       - scripts/glassine_registry.py
       - scripts/registry
@@ -131,6 +133,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: sh scripts/test-pc-power-mode.sh
+      - run: sh scripts/test-pc-power-key.sh
   materialize:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
