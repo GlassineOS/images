@@ -18,7 +18,13 @@ case "$d/" in "$P"/*) echo "$0: $f is in this checkout, a private key doesn't be
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 umask 077
-minisign -G -p "$t/pub" -s "$f"
+# minisign 2 makes SLH-DSA keys unless told otherwise; the devices' 0.12 only knows Ed25519
+case $(minisign -v) in 'minisign 0.'*) set -- ;; *) set -- -E ;; esac
+minisign -G "$@" -p "$t/pub" -s "$f"
+case $(sed -n 2p "$t/pub") in
+RW*) ;;
+*) echo "$0: not an Ed25519 key, devices can't check its signatures: $f is of no use" >&2; exit 1 ;;
+esac
 # the public file's first line ends in the key id
 id=$(sed -n '1s/.* \([0-9A-F]\{8,16\}\)$/\1/p' "$t/pub")
 [ -n "$id" ] || { echo "$0: no key id in the public key" >&2; exit 1; }
