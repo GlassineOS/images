@@ -2,9 +2,24 @@
   "format": 1,
   "target": "uefi-pc",
   "channel": "stable",
-  "serial": 8,
-  "published": "2026-12-31T20:46:35Z",
+  "serial": 9,
+  "published": "2027-01-01T17:07:28Z",
   "bases": [
+    {
+      "base": "20270101-236e32b4a8b89ae5",
+      "uuid": "343defcd-f9dd-e34c-9f5a-6bd38bc9cd85",
+      "parent": "20261231-863181de3a5fe9a8",
+      "delta": {
+        "url": "https://github.com/GlassineOS/images/releases/download/base-uefi-pc-20270101-236e32b4a8b89ae5/base.from-20261231-863181de3a5fe9a8.btrfs.zst",
+        "size": 803366,
+        "sha256": "9a877b5199808639fee980a6cacfce2e47f98bcedab8c0e316a655fced528d4a"
+      },
+      "full": {
+        "url": "https://github.com/GlassineOS/images/releases/download/full-uefi-pc-20270101-236e32b4a8b89ae5/base.btrfs.zst",
+        "size": 283290217,
+        "sha256": "9b842b987c330357db604a8965c452f852d97118f737a12336f81d6e354610a6"
+      }
+    },
     {
       "base": "20261231-863181de3a5fe9a8",
       "uuid": "eea0c232-3fcc-5840-b9d9-99c7623d231b",
@@ -13,11 +28,6 @@
         "url": "https://github.com/GlassineOS/images/releases/download/base-uefi-pc-20261231-863181de3a5fe9a8/base.from-20261231-bd10998ade4b0dc0.btrfs.zst",
         "size": 3178936,
         "sha256": "cba708406e75ca6a77691ca5a5a652d021fc7ea2f1c5e93e5d4b55e38c761e7a"
-      },
-      "full": {
-        "url": "https://github.com/GlassineOS/images/releases/download/full-uefi-pc-20261231-863181de3a5fe9a8/base.btrfs.zst",
-        "size": 283288875,
-        "sha256": "8cf03b52294990f467920b8ba22d8df7a8238ad3e710564524a275c5950d4981"
       }
     },
     {
