@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# glassine-powerd's sleep hook on a PC (sleep_hook in powerd-hardware.conf):
+#   glassine-pc-sleep sleep|hibernate|wake
+#
+# A tablet's keyboard cover (USB 045E:09B5) doesn't answer the touchpad driver's last
+# request before a suspend. The kernel waits 10 s for it, and the suspend often fails
+# then. Measured: 10.3 s to fall asleep, 0.35 s with the driver taken off the touchpad
+# first. Keys and the cover's switch are other devices and go on working.
+DRV=${GLASSINE_HID_DRIVER:-/sys/bus/hid/drivers/hid-multitouch}
+OFF=${GLASSINE_RUN:-/run}/glassine-pc-sleep.off
+case ${1:-} in
+	sleep | hibernate)
+		for d in "$DRV"/0003:045E:09B5.*; do
+			[ -e "$d" ] || continue
+			echo "${d##*/}" >> "$OFF"
+			echo "${d##*/}" > "$DRV/unbind"
+		done ;;
+	wake)
+		[ -e "$OFF" ] || exit 0
+		# a cover taken off meanwhile is gone: its bind fails, and a new one has its driver
+		while read -r id; do
+			[ -e "$DRV/$id" ] || echo "$id" > "$DRV/bind"
+		done < "$OFF" 2>/dev/null
+		rm -f "$OFF" ;;
+	*) echo "usage: $0 sleep|hibernate|wake" >&2; exit 2 ;;
+esac
+exit 0
