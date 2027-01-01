@@ -1,9 +1,9 @@
 #!/bin/sh
-# The PC's power button hook for acpid (stages/device-uefi-pc/rootfs/etc/acpi/PWRF): who
+# The PC's power button hook for acpid (stages/device-uefi-pc/rootfs/etc/acpi, named in acpid.conf): who
 # has the button. pidof and poweroff are stand-ins; nothing of the machine is used.
 set -eu
 cd "$(dirname "$0")/.."
-H=$PWD/stages/device-uefi-pc/rootfs/etc/acpi/PWRF/00000080
+H=$PWD/stages/device-uefi-pc/rootfs/etc/acpi/glassine-power-key
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir "$T/bin"; n=0
 printf '#!/bin/sh\necho off >> "%s/off"\n' "$T" > "$T/bin/poweroff"
