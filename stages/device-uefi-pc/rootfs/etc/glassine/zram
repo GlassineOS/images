@@ -1,0 +1,6 @@
+# glassine-zram: compressed swap in RAM, so that a game beside other programs makes
+# memory tight instead of getting a program killed. Everything else is the default: as
+# large as the RAM, and at most a quarter of the RAM for what is in it.
+# No spill to the disk: a PC has the RAM, and the disk is spared the writes.
+WB_SIZE_MB=0
+SWAPPINESS=60
