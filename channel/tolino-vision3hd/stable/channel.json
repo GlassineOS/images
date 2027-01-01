@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "target": "tolino-vision3hd",
+  "channel": "stable",
+  "serial": 1,
+  "published": "2027-01-01T01:35:44Z",
+  "bases": [
+    {
+      "base": "20270101-3b4acc9cfae39a54",
+      "uuid": "d5f79da0-1b58-a74a-b936-528ce37b96e5",
+      "parent": "",
+      "full": {
+        "url": "https://github.com/GlassineOS/images/releases/download/full-tolino-vision3hd-20270101-3b4acc9cfae39a54/base.btrfs.zst",
+        "size": 211718105,
+        "sha256": "c4eddb0ee6b1c4585524b01cf2f68688d8ac6dd1fea358ad503c09f2670e1988"
+      }
+    }
+  ]
+}
